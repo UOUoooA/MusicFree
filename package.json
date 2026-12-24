@@ -1,0 +1,13 @@
+{
+  "name": "musicfree-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:server": "cargo run -p musicfree-server",
+    "dev:desktop": "pnpm --filter @musicfree/desktop tauri dev",
+    "dev:web": "pnpm --filter @musicfree/desktop dev",
+    "build:desktop": "pnpm --filter @musicfree/desktop tauri build",
+    "build:server": "cargo build --release -p musicfree-server",
+    "check:rust": "cargo check --workspace"
+  }
+}

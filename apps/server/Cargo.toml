@@ -1,0 +1,23 @@
+[package]
+name = "musicfree-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+musicfree-types = { path = "../../crates/shared-types" }
+musicfree-core = { path = "../../crates/music-core" }
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+dotenvy.workspace = true
+sqlx.workspace = true
+redis.workspace = true
+moka.workspace = true
+reqwest.workspace = true

@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shared-types",
+    "crates/music-core",
+    "apps/server",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+
+[workspace.dependencies]
+# 序列化与基础工具
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+# 异步与网络
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "brotli", "stream"] }
+futures = "0.3"
+urlencoding = "2"
+
+# Web 后端（Axum）
+axum = { version = "0.8", features = ["macros", "ws"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "compression-gzip"] }
+
+# 日志与配置
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+dotenvy = "0.15"
+
+# 数据库（SQLx：同时支持本地 SQLite 与云端 PostgreSQL）与缓存（Redis + 内存二级降级）
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono", "uuid", "macros"] }
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+moka = { version = "0.12", features = ["future"] }
+
+# 加密与签名
+md-5 = "0.10"
+hex = "0.4"
+base64 = "0.22"

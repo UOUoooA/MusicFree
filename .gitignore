@@ -1,0 +1,30 @@
+# Rust 编译产物
+/target
+**/target
+
+# Node & 前端产物
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.pnpm-store/
+
+# 环境变量与密钥（严禁提交真实 .env）
+.env
+.env.local
+.env.*.local
+
+# 本地数据库与运行缓存
+*.db
+*.db-shm
+*.db-wal
+data/
+downloads/
+logs/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

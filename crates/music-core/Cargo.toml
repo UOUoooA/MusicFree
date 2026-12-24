@@ -1,0 +1,18 @@
+[package]
+name = "musicfree-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+musicfree-types = { path = "../shared-types" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+tracing.workspace = true
+urlencoding.workspace = true
+md-5.workspace = true
+hex.workspace = true
+base64.workspace = true

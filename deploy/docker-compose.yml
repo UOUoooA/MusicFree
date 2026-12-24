@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: musicfree-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: musicfree
+      POSTGRES_PASSWORD: musicfree_secret_change_me
+      POSTGRES_DB: musicfree
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U musicfree -d musicfree"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: musicfree-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    container_name: musicfree-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 3080
+      RUST_LOG: musicfree_server=info,musicfree_core=info,tower_http=info
+      DATABASE_URL: postgres://musicfree:musicfree_secret_change_me@postgres:5432/musicfree
+      REDIS_URL: redis://redis:6379
+      SEARCH_CACHE_TTL_SECS: 300
+    ports:
+      - "3080:3080"
+
+volumes:
+  pg_data:
+  redis_data:
