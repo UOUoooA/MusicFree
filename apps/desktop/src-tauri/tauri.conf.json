@@ -13,14 +13,16 @@
     "windows": [
       {
         "title": "MusicFree",
-        "width": 1180,
-        "height": 760,
-        "minWidth": 920,
-        "minHeight": 620,
+        "width": 1240,
+        "height": 790,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true,
-        "decorations": true,
+        "decorations": false,
+        "shadow": true,
+        "center": true,
         "transparent": false,
-        "backgroundColor": "#090b10"
+        "backgroundColor": "#06080d"
       }
     ],
     "security": {

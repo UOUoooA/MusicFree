@@ -59,7 +59,7 @@ async fn search_tracks(
     } else {
         sources.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")
     };
-    let cache_key = format!("mf:search:{}:{}:{}", src_key, limit, q.to_lowercase());
+    let cache_key = format!("mf:search:v2:{}:{}:{}", src_key, limit, q.to_lowercase());
 
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(result) = serde_json::from_str::<SearchResult>(&cached) {
@@ -96,7 +96,7 @@ async fn resolve_stream(
         return Json(ApiResponse::err(400, format!("未知音源: {source_str}"), 0));
     };
 
-    let cache_key = format!("mf:stream:{}:{}", source.as_str(), id);
+    let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(payload) = serde_json::from_str::<StreamPayload>(&cached) {
             return Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, true));
@@ -119,7 +119,7 @@ async fn resolve_stream(
     }
 }
 
-/// 音频流代理（透传 Range 请求头 + 补齐音源 Referer，解决前端直连防盗链 403）
+/// 音频流代理（自动透传 Range + 缓存失效自动重解析 + Referer 补全）
 async fn proxy_audio_stream(
     State(state): State<AppState>,
     Path((source_str, id)): Path<(String, String)>,
@@ -129,16 +129,16 @@ async fn proxy_audio_stream(
         return (StatusCode::BAD_REQUEST, "未知音源").into_response();
     };
 
-    let cache_key = format!("mf:stream:{}:{}", source.as_str(), id);
-    let resolved_url = if let Some(cached) = state.cache.get(&cache_key).await {
+    let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
+    let mut target_url = if let Some(cached) = state.cache.get(&cache_key).await {
         serde_json::from_str::<StreamPayload>(&cached).ok().map(|p| p.url)
     } else {
         None
     };
 
-    let target_url = match resolved_url {
-        Some(u) => u,
-        None => match state.engine.resolve_stream(source, &id).await {
+    let mut from_cache = target_url.is_some();
+    if target_url.is_none() {
+        match state.engine.resolve_stream(source, &id).await {
             Ok((u, q, ext)) => {
                 let payload = StreamPayload {
                     url: u.clone(),
@@ -148,28 +148,54 @@ async fn proxy_audio_stream(
                 if let Ok(s) = serde_json::to_string(&payload) {
                     state.cache.set(&cache_key, &s, Some(600)).await;
                 }
-                u
+                target_url = Some(u);
             }
             Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
-        },
-    };
+        }
+    }
 
     let referer = match source {
         MusicSource::Netease => "https://music.163.com/",
         MusicSource::Qq => "https://y.qq.com/",
         MusicSource::Kuwo => "https://www.kuwo.cn/",
-        MusicSource::Migu => "https://music.migu.cn/",
+        MusicSource::Migu => "https://h5.nf.migu.cn/",
     };
 
-    let mut req = state.engine.http_client().get(&target_url).header("Referer", referer);
-    if let Some(range) = headers.get(header::RANGE) {
-        req = req.header(header::RANGE, range);
-    }
+    let fetch_upstream = |u: &str| {
+        let mut req = state.engine.http_client().get(u).header("Referer", referer);
+        if let Some(range) = headers.get(header::RANGE) {
+            req = req.header(header::RANGE, range);
+        }
+        req.send()
+    };
 
-    let upstream = match req.send().await {
-        Ok(r) => r,
+    let mut upstream = match fetch_upstream(target_url.as_deref().unwrap_or("")).await {
+        Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => r,
+        _ if from_cache => {
+            // 缓存链接已失效，强制重新解析一次
+            from_cache = false;
+            match state.engine.resolve_stream(source, &id).await {
+                Ok((u, q, ext)) => {
+                    let payload = StreamPayload {
+                        url: u.clone(),
+                        quality_label: q.label().to_string(),
+                        ext,
+                    };
+                    if let Ok(s) = serde_json::to_string(&payload) {
+                        state.cache.set(&cache_key, &s, Some(600)).await;
+                    }
+                    match fetch_upstream(&u).await {
+                        Ok(r) => r,
+                        Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
+                    }
+                }
+                Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
+            }
+        }
+        Ok(r) => return (StatusCode::BAD_GATEWAY, format!("upstream {}", r.status())).into_response(),
         Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
     };
+    let _ = from_cache;
 
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut resp_builder = Response::builder().status(status);
@@ -183,6 +209,10 @@ async fn proxy_audio_stream(
             resp_builder = resp_builder.header(&h, val);
         }
     }
+    if upstream.headers().get(header::CONTENT_TYPE).is_none() {
+        resp_builder = resp_builder.header(header::CONTENT_TYPE, "audio/mpeg");
+    }
+    let _ = &mut upstream;
 
     let body = Body::from_stream(upstream.bytes_stream());
     resp_builder
@@ -199,7 +229,7 @@ async fn fetch_lyric(
         return Json(ApiResponse::err(400, format!("未知音源: {source_str}"), 0));
     };
 
-    let cache_key = format!("mf:lyric:{}:{}", source.as_str(), id);
+    let cache_key = format!("mf:lyric:v2:{}:{}", source.as_str(), id);
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(payload) = serde_json::from_str::<LyricPayload>(&cached) {
             return Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, true));

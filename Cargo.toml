@@ -11,6 +11,12 @@ members = [
 version = "1.0.0"
 edition = "2021"
 
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+debug = 0
+
 [workspace.dependencies]
 # 序列化与基础工具
 serde = { version = "1", features = ["derive"] }

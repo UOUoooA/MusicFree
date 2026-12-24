@@ -1,9 +1,11 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use musicfree_types::{AudioQuality, MusicSource, Track};
 use reqwest::Client;
 use serde_json::{json, Value};
 
 use crate::error::CoreError;
-use crate::providers::{BoxFuture, MusicProvider};
+use crate::providers::{clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider};
 
 pub struct QqProvider {
     client: Client,
@@ -12,6 +14,90 @@ pub struct QqProvider {
 impl QqProvider {
     pub fn new(client: Client) -> Self {
         Self { client }
+    }
+
+    async fn try_url(&self, raw_url: &str) -> Option<(String, AudioQuality, String)> {
+        if raw_url.is_empty() || !raw_url.starts_with("http") {
+            return None;
+        }
+        let (final_url, bytes) = probe_audio_url(&self.client, raw_url, Some("https://y.qq.com/")).await?;
+        if let Some(sz) = bytes {
+            if sz < 1_000_000 {
+                return None;
+            }
+        }
+        let (q, ext) = infer_quality_and_ext(&final_url, bytes);
+        Some((final_url, q, ext))
+    }
+
+    async fn parse_vkeys(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
+        for q in [10, 8, 6, 4] {
+            let url = format!("https://api.vkeys.cn/music/tencent/song/link?mid={mid}&quality={q}");
+            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+                return None;
+            };
+            let Ok(v) = resp.json::<Value>().await else { continue };
+            if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
+                if let Some(ok) = self.try_url(u).await {
+                    return Some(ok);
+                }
+            }
+        }
+        None
+    }
+
+    async fn parse_tang(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
+        let url = format!("https://tang.api.s01s.cn/music_open_api.php?mid={mid}");
+        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let v: Value = resp.json().await.ok()?;
+        for key in [
+            "song_play_url_sq",
+            "song_play_url_hq",
+            "song_play_url",
+            "song_play_url_standard",
+        ] {
+            if let Some(u) = v.get(key).and_then(|x| x.as_str()) {
+                if let Some(ok) = self.try_url(u).await {
+                    return Some(ok);
+                }
+            }
+        }
+        None
+    }
+
+    async fn parse_hk0(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
+        let url = format!("https://api.hk0.cc/api/qqmusic?mid={mid}");
+        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let v: Value = resp.json().await.ok()?;
+        for key in [
+            "song_play_url_sq",
+            "song_play_url_hq",
+            "song_play_url",
+            "song_play_url_standard",
+        ] {
+            if let Some(u) = v.get(key).and_then(|x| x.as_str()) {
+                if let Some(ok) = self.try_url(u).await {
+                    return Some(ok);
+                }
+            }
+        }
+        None
+    }
+
+    async fn parse_xunhuisi(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
+        let url = format!("https://api.xunhuisi.store/API/QQMusic/Song.php?mid={mid}&type=json");
+        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let v: Value = resp.json().await.ok()?;
+        let u = v.get("music_url").and_then(|x| x.as_str())?;
+        self.try_url(u).await
+    }
+
+    async fn parse_yutang(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
+        let url = format!("https://api.yutangxiaowu.cn/api/v1/qqmusic/music?songmid={mid}");
+        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let v: Value = resp.json().await.ok()?;
+        let u = v.get("url").and_then(|x| x.as_str())?;
+        self.try_url(u).await
     }
 }
 
@@ -22,17 +108,35 @@ impl MusicProvider for QqProvider {
 
     fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
         Box::pin(async move {
+            let ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(100000);
+            let search_id = format!("{}", 18014398509481984u128 * 7 + (ms % 86_400_000));
+
             let body = json!({
-                "comm": { "ct": "19", "cv": "1859", "uin": "0" },
-                "req": {
-                    "method": "DoSearchForQQMusicDesktop",
+                "comm": {
+                    "cv": 13020508,
+                    "v": 13020508,
+                    "QIMEI36": "6c9d3cd110abca9b16311cee10001e717614",
+                    "ct": "11",
+                    "tmeAppID": "qqmusic",
+                    "format": "json",
+                    "inCharset": "utf-8",
+                    "outCharset": "utf-8",
+                    "uid": "3931641530"
+                },
+                "music.search.SearchCgiService.DoSearchForQQMusicMobile": {
                     "module": "music.search.SearchCgiService",
+                    "method": "DoSearchForQQMusicMobile",
                     "param": {
-                        "grp": 1,
+                        "searchid": search_id,
+                        "query": keyword,
+                        "search_type": 0,
                         "num_per_page": limit,
                         "page_num": 1,
-                        "query": keyword,
-                        "search_type": 0
+                        "highlight": 0,
+                        "grp": 1
                     }
                 }
             });
@@ -41,6 +145,7 @@ impl MusicProvider for QqProvider {
                 .client
                 .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
                 .header("Referer", "https://y.qq.com/")
+                .header("Origin", "https://y.qq.com/")
                 .json(&body)
                 .send()
                 .await?
@@ -48,40 +153,56 @@ impl MusicProvider for QqProvider {
                 .await?;
 
             let list = resp
-                .pointer("/req/data/body/song/list")
+                .pointer("/music.search.SearchCgiService.DoSearchForQQMusicMobile/data/body/item_song")
+                .or_else(|| {
+                    resp.pointer("/music.search.SearchCgiService.DoSearchForQQMusicMobile/data/body/song/list")
+                })
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
 
             let mut tracks = Vec::with_capacity(list.len());
             for s in list {
-                let Some(mid) = s.get("mid").and_then(|v| v.as_str()).filter(|m| !m.is_empty()) else {
+                let mid = s
+                    .get("mid")
+                    .or_else(|| s.get("songmid"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if mid.is_empty() {
                     continue;
-                };
-                let title = s
-                    .get("name")
+                }
+                let title = clean_text(
+                    s.get("title")
+                        .or_else(|| s.get("name"))
+                        .or_else(|| s.get("songname"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("未知曲目"),
+                );
+                let artists = clean_text(
+                    &s.get("singer")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_else(|| "未知歌手".to_string()),
+                );
+                let album = clean_text(
+                    s.pointer("/album/title")
+                        .or_else(|| s.pointer("/album/name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                );
+                let album_mid = s
+                    .pointer("/album/mid")
+                    .or_else(|| s.get("albummid"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or("未知曲目")
-                    .to_string();
-                let artists = s
-                    .get("singer")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
-                            .collect::<Vec<_>>()
-                            .join(" / ")
-                    })
-                    .unwrap_or_else(|| "未知歌手".to_string());
-                let album = s
-                    .pointer("/album/name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let album_mid = s.pointer("/album/mid").and_then(|v| v.as_str()).unwrap_or("");
+                    .unwrap_or("");
                 let cover_url = if !album_mid.is_empty() {
                     Some(format!(
-                        "https://y.gtimg.cn/music/photo_new/T002R300x300M000{album_mid}.jpg"
+                        "https://y.gtimg.cn/music/photo_new/T002R500x500M000{album_mid}.jpg"
                     ))
                 } else {
                     None
@@ -123,6 +244,20 @@ impl MusicProvider for QqProvider {
         source_id: &'a str,
     ) -> BoxFuture<'a, Result<(String, AudioQuality, String), CoreError>> {
         Box::pin(async move {
+            // select_ok 真正竞速：最快节点命中立刻返回，绝不等超时节点
+            if let Some(hit) = race_first_ok(vec![
+                Box::pin(self.parse_vkeys(source_id)),
+                Box::pin(self.parse_tang(source_id)),
+                Box::pin(self.parse_hk0(source_id)),
+                Box::pin(self.parse_xunhuisi(source_id)),
+                Box::pin(self.parse_yutang(source_id)),
+            ])
+            .await
+            {
+                return Ok(hit);
+            }
+
+            // 官方免费直链兜底
             let body = json!({
                 "req_0": {
                     "module": "vkey.GetVkeyServer",
@@ -138,25 +273,29 @@ impl MusicProvider for QqProvider {
                 },
                 "comm": { "uin": 0, "format": "json", "ct": 24, "cv": 0 }
             });
-            let resp: Value = self
+            if let Ok(resp) = self
                 .client
                 .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
                 .header("Referer", "https://y.qq.com/")
                 .json(&body)
                 .send()
-                .await?
-                .json()
-                .await?;
-            let purl = resp
-                .pointer("/req_0/data/midurlinfo/0/purl")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if !purl.is_empty() {
-                let sip = resp
-                    .pointer("/req_0/data/sip/0")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("https://ws.stream.qqmusic.qq.com/");
-                return Ok((format!("{sip}{purl}"), AudioQuality::High, "m4a".to_string()));
+                .await
+            {
+                if let Ok(val) = resp.json::<Value>().await {
+                    let purl = val
+                        .pointer("/req_0/data/midurlinfo/0/purl")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if !purl.is_empty() {
+                        let sip = val
+                            .pointer("/req_0/data/sip/0")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("https://isure.stream.qqmusic.qq.com/");
+                        if let Some(ok) = self.try_url(&format!("{sip}{purl}")).await {
+                            return Ok(ok);
+                        }
+                    }
+                }
             }
             Err(CoreError::StreamNotFound(format!("qq:{source_id}")))
         })

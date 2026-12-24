@@ -1,5 +1,5 @@
 [build]
-target-dir = "C:/cargo-target/musicfree"
+target-dir = "D:/cargo-target/musicfree"
 
 [source.crates-io]
 replace-with = 'ustc'
