@@ -1,15 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+/**
+ * =============================================================================
+ * MusicFree Desktop 主应用入口组件（App.tsx）
+ * 核心职责：
+ *   1. 原生无边框 Tauri 2 桌面标题栏与全局快捷检索（Ctrl+K / Space）；
+ *   2. 账号体系串联：启动自动恢复登录态、40101 无感刷新失败回调、用户身份胶囊与安全登出；
+ *   3. 多视图工作台：发现与检索、我的歌单、我的收藏、听歌洞察、沉浸剧场、AI 策展室、后端控制台；
+ *   4. 高解析音频播放引擎 + 自动播放历史埋点上报（切歌或播完满 5 秒自动写入 play_histories）。
+ * =============================================================================
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   AudioWaveform,
+  BarChart3,
   Disc3,
   Heart,
+  ListMusic,
   Loader2,
+  LogIn,
+  LogOut,
   Maximize2,
   Minus,
   Pause,
   Play,
+  Plus,
   Search,
   Server,
   SkipBack,
@@ -18,21 +34,32 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AuthModal } from './components/AuthModal';
+import { HistoryView } from './components/HistoryView';
+import { PlaylistView } from './components/PlaylistView';
 import {
   api,
+  ApiError,
+  clearAuthTokens,
+  getAccessToken,
+  getServerBaseUrl,
+  setOnAuthExpired,
+  setServerBaseUrl,
   type AiRecommendData,
   type FavoriteRecord,
-  getServerBaseUrl,
   type HealthStatus,
   type MusicSource,
-  setServerBaseUrl,
+  type PlaylistSummary,
   type SourceSearchStat,
   type Track,
+  type UserProfile,
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
 
-type Tab = 'discover' | 'favorites' | 'ai' | 'lyrics' | 'backend';
+/** 左侧主导航标签页联合类型 */
+type Tab = 'discover' | 'playlists' | 'favorites' | 'history' | 'lyrics' | 'ai' | 'backend';
 
+/** 后端并发聚合的四大音源定义 */
 const ALL_SOURCES: { id: MusicSource; label: string }[] = [
   { id: 'netease', label: '网易云' },
   { id: 'qq', label: 'QQ 音乐' },
@@ -40,6 +67,7 @@ const ALL_SOURCES: { id: MusicSource; label: string }[] = [
   { id: 'migu', label: '咪咕' },
 ];
 
+/** 首页 Bento 推荐场景卡片 */
 const CURATED_SCENES = [
   { tag: 'FOCUS · 专注编码', title: '深夜声学氛围', desc: '坂本龙一 / Lo-Fi / 极简电子', kw: '坂本龙一' },
   { tag: 'MANDOPOP · 华语经典', title: '孙燕姿无损合集', desc: '网易云 / QQ / 酷我四源并发', kw: '孙燕姿' },
@@ -47,7 +75,15 @@ const CURATED_SCENES = [
   { tag: 'ELECTRONIC · 科技感', title: 'Daft Punk 太空声场', desc: '合成器与高动态音频体验', kw: 'Daft Punk' },
 ];
 
+/** 判定当前是否运行于 Tauri 原生桌面容器内 */
 const isTauriRuntime = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** 当前曲目收听会话状态，用于防重且精准上报播放时长 */
+interface PlaySession {
+  track: Track;
+  maxTimeSec: number;
+  reported: boolean;
+}
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('discover');
@@ -59,15 +95,25 @@ export default function App() {
   const [lastLatency, setLastLatency] = useState<number | null>(null);
   const [lastCacheHit, setLastCacheHit] = useState(false);
 
+  // 账号、歌单、收藏与后端遥测状态
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [addMenuTrackId, setAddMenuTrackId] = useState<string | null>(null);
+  const [historyRefreshTick, setHistoryRefreshTick] = useState(0);
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [serverInput, setServerInput] = useState(getServerBaseUrl());
   const [toast, setToast] = useState<string | null>(null);
 
-  // 播放器状态
+  // 播放器状态与 DOM 引用
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeLyricRef = useRef<HTMLDivElement | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
+  const authOpenRef = useRef(false);
+  const playSessionRef = useRef<PlaySession | null>(null);
+
   const [playlist, setPlaylist] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
@@ -77,7 +123,7 @@ export default function App() {
   const [volume, setVolume] = useState(0.85);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
 
-  // AI 策展
+  // AI 策展状态
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<AiRecommendData | null>(null);
@@ -86,11 +132,21 @@ export default function App() {
   const favIdSet = useMemo(() => new Set(favorites.map((f) => f.track_id)), [favorites]);
   const activeLyricIdx = useMemo(() => findActiveLyricIndex(lyrics, currentTime), [lyrics, currentTime]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
-  };
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
+  useEffect(() => {
+    authOpenRef.current = authOpen;
+  }, [authOpen]);
+
+  /** 展示顶部浮层 Toast 提示 */
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3400);
+  }, []);
+
+  /** 控制 Tauri 无边框窗口的最小化 / 最大化 / 关闭 */
   const winAction = async (action: 'min' | 'max' | 'close') => {
     if (!isTauriRuntime()) return;
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -100,7 +156,8 @@ export default function App() {
     else await win.close();
   };
 
-  const refreshSystem = async () => {
+  /** 拉取后端健康检查与当前上下文的收藏列表 */
+  const refreshSystem = useCallback(async () => {
     try {
       const h = await api.health();
       if (h.code === 0 && h.data) setHealth(h.data);
@@ -111,17 +168,74 @@ export default function App() {
       const f = await api.listFavorites();
       if (f.code === 0 && f.data) setFavorites(f.data);
     } catch {
-      /* ignore */
+      /* 后端暂未就绪时静默忽略 */
     }
-  };
-
-  useEffect(() => {
-    refreshSystem();
-    const timer = setInterval(refreshSystem, 15000);
-    return () => clearInterval(timer);
   }, []);
 
-  // 全局桌面快捷键（Ctrl+K 搜索，Space 播放/暂停）
+  /** 同步个人歌单列表，并顺带刷新收藏态保证数据一致 */
+  const refreshUserPlaylists = useCallback(async () => {
+    if (!userRef.current && !getAccessToken()) {
+      setPlaylists([]);
+      return;
+    }
+    try {
+      const [plRes, favRes] = await Promise.all([api.playlists.list(), api.listFavorites()]);
+      if (plRes.data) setPlaylists(plRes.data);
+      if (favRes.data) setFavorites(favRes.data);
+    } catch {
+      /* 保持静默容错 */
+    }
+  }, []);
+
+  /** 启动时恢复登录态、注册 Refresh 过期回调，并定时心跳轮询 */
+  useEffect(() => {
+    setOnAuthExpired(() => {
+      setUser(null);
+      setPlaylists([]);
+      showToast('登录会话已过期，请重新登录');
+    });
+
+    if (getAccessToken()) {
+      api.auth
+        .me()
+        .then((res) => {
+          if (res.data) {
+            setUser(res.data);
+          }
+        })
+        .catch(() => {
+          clearAuthTokens();
+          setUser(null);
+        });
+    }
+
+    refreshSystem();
+    const timer = setInterval(refreshSystem, 15000);
+    return () => {
+      clearInterval(timer);
+      setOnAuthExpired(null);
+    };
+  }, [refreshSystem, showToast]);
+
+  /** 登录用户变化时，重新同步个人歌单与收藏库 */
+  useEffect(() => {
+    if (user) {
+      refreshUserPlaylists();
+    } else {
+      setPlaylists([]);
+      refreshSystem();
+    }
+  }, [user, refreshUserPlaylists, refreshSystem]);
+
+  /** 点击空白区域时自动收起「加入歌单」悬浮菜单 */
+  useEffect(() => {
+    if (!addMenuTrackId) return;
+    const onGlobalClick = () => setAddMenuTrackId(null);
+    window.addEventListener('click', onGlobalClick);
+    return () => window.removeEventListener('click', onGlobalClick);
+  }, [addMenuTrackId]);
+
+  /** 全局桌面快捷键（Ctrl+K 聚焦搜索框，Space 播放/暂停） */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -130,6 +244,7 @@ export default function App() {
         searchInputRef.current?.select();
       } else if (
         e.code === 'Space' &&
+        !authOpenRef.current &&
         !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
       ) {
         e.preventDefault();
@@ -154,6 +269,34 @@ export default function App() {
     }
   }, [activeLyricIdx, tab]);
 
+  /**
+   * 冲刷并上报当前曲目的播放历史：
+   * - 仅在已登录且尚未上报时执行；
+   * - 切歌需累计听满 5 秒，完整播放结束需至少 3 秒，防止误触点播产生垃圾流水。
+   */
+  const flushPlayHistory = useCallback((isTrackEnded = false) => {
+    const session = playSessionRef.current;
+    if (!session || session.reported || !userRef.current) return;
+
+    const audio = audioRef.current;
+    const curSec = audio ? audio.currentTime : 0;
+    const bestSec = Math.max(session.maxTimeSec, curSec);
+    const minThreshold = isTrackEnded ? 3 : 5;
+    if (bestSec < minThreshold) return;
+
+    session.reported = true;
+    const playedMs = Math.round(bestSec * 1000);
+    api.history
+      .record(session.track, playedMs)
+      .then(() => {
+        setHistoryRefreshTick((tick) => tick + 1);
+      })
+      .catch(() => {
+        /* 历史埋点失败不打断听歌体验 */
+      });
+  }, []);
+
+  /** 四源异步并发检索 */
   const doSearch = async (kw?: string) => {
     const target = (kw ?? query).trim();
     if (!target || selectedSources.length === 0) return;
@@ -168,16 +311,26 @@ export default function App() {
         setTracks(res.data.tracks);
         setSourceStats(res.data.source_stats);
       }
-    } catch {
-      showToast('无法连接 Rust 后端，请确认 musicfree-server 已启动');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        showToast(`[${err.code}] ${err.message}`);
+      } else {
+        showToast('无法连接 Rust 后端，请确认 musicfree-server 已启动');
+      }
     } finally {
       setSearching(false);
     }
   };
 
+  /** 切歌并开始播放指定列表的第 idx 首曲目 */
   const playTrackList = async (list: Track[], idx: number) => {
     const target = list[idx];
     if (!target) return;
+
+    // 切歌前先结算上一首曲目的真实听歌时长
+    flushPlayHistory(false);
+    playSessionRef.current = { track: target, maxTimeSec: 0, reported: false };
+
     setPlaylist(list);
     setCurrentIndex(idx);
     setLyrics([]);
@@ -199,7 +352,7 @@ export default function App() {
         setLyrics(parseLrc(lr.data.lrc));
       }
     } catch {
-      /* ignore */
+      /* 无同步歌词时忽略 */
     }
   };
 
@@ -216,6 +369,7 @@ export default function App() {
     playTrackList(playlist, next);
   };
 
+  /** 收藏 / 取消收藏（登录态写入用户默认「我喜欢的音乐」，游客写入本地收藏表） */
   const toggleFavorite = async (track: Track) => {
     try {
       if (favIdSet.has(track.id)) {
@@ -223,13 +377,53 @@ export default function App() {
         showToast(`已移出收藏：${track.title}`);
       } else {
         await api.addFavorite(track);
-        showToast(`已收藏至数据库：${track.title}`);
+        showToast(user ? `已加入「我喜欢的音乐」：${track.title}` : `已收藏至本地库：${track.title}`);
       }
-      const f = await api.listFavorites();
-      if (f.code === 0 && f.data) setFavorites(f.data);
-    } catch {
-      showToast('收藏操作失败，请检查后端连接');
+      if (user) {
+        await refreshUserPlaylists();
+      } else {
+        const f = await api.listFavorites();
+        if (f.code === 0 && f.data) setFavorites(f.data);
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : '收藏操作失败，请检查后端连接');
     }
+  };
+
+  /** 将曲目加入用户指定的某个自建/默认歌单 */
+  const handleAddToPlaylist = async (pl: PlaylistSummary, track: Track) => {
+    setAddMenuTrackId(null);
+    try {
+      await api.playlists.addTrack(pl.id, track);
+      await refreshUserPlaylists();
+      showToast(`已将《${track.title}》加入歌单《${pl.name}》`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : '加入歌单失败');
+    }
+  };
+
+  /** 触发「+」按钮：未登录引导登录，已登录弹出歌单选择浮层 */
+  const openAddMenu = (e: React.MouseEvent, trackId: string) => {
+    e.stopPropagation();
+    if (!user) {
+      showToast('登录后即可将曲目加入个人歌单');
+      setAuthOpen(true);
+      return;
+    }
+    setAddMenuTrackId((cur) => (cur === trackId ? null : trackId));
+  };
+
+  /** 安全登出当前账号并吊销服务端会话 */
+  const handleLogout = async () => {
+    flushPlayHistory(false);
+    try {
+      await api.auth.logout(false);
+    } catch {
+      /* 即使网络波动也清空本地凭据 */
+    }
+    setUser(null);
+    setPlaylists([]);
+    showToast('已安全退出登录');
   };
 
   const seekByClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -246,14 +440,15 @@ export default function App() {
     setVolume(ratio);
   };
 
+  /** 调用 AI 语义策展接口 */
   const runAiRecommend = async () => {
     if (!aiPrompt.trim()) return;
     setAiLoading(true);
     try {
       const res = await api.aiRecommend(aiPrompt);
       if (res.code === 0 && res.data) setAiResult(res.data);
-    } catch {
-      showToast('AI 策展接口暂不可达');
+    } catch (err) {
+      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : 'AI 策展接口暂不可达');
     } finally {
       setAiLoading(false);
     }
@@ -286,6 +481,55 @@ export default function App() {
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  /** 渲染曲目行右侧的「加入歌单 + 收藏」双操作区 */
+  const renderTrackActions = (t: Track) => {
+    const isFav = favIdSet.has(t.id);
+    const isMenuOpen = addMenuTrackId === t.id;
+    return (
+      <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+        <button
+          className={`icon-btn ${isMenuOpen ? 'active-btn' : ''}`}
+          onClick={(e) => openAddMenu(e, t.id)}
+          title="加入歌单"
+        >
+          <Plus size={15} />
+        </button>
+        <button
+          className={`icon-btn ${isFav ? 'faved' : ''}`}
+          onClick={() => toggleFavorite(t)}
+          title={isFav ? '取消收藏' : '收藏'}
+        >
+          <Heart size={15} fill={isFav ? 'currentColor' : 'none'} />
+        </button>
+
+        {isMenuOpen && (
+          <div className="pl-popover" onClick={(e) => e.stopPropagation()}>
+            <div className="pl-popover-title">加入歌单</div>
+            {playlists.length === 0 ? (
+              <div className="pl-popover-empty">暂无歌单，请先在「我的歌单」中新建</div>
+            ) : (
+              playlists.map((pl) => (
+                <button
+                  key={pl.id}
+                  className="pl-popover-item"
+                  onClick={() => handleAddToPlaylist(pl, t)}
+                >
+                  {pl.is_favorite ? (
+                    <Heart size={13} color="#fb7185" fill="#fb7185" />
+                  ) : (
+                    <ListMusic size={13} color="#60a5fa" />
+                  )}
+                  <span className="pl-popover-name">{pl.name}</span>
+                  <span className="mono pl-popover-cnt">{pl.track_count}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="desktop-frame">
       <div className="ambient-layer" />
@@ -307,14 +551,25 @@ export default function App() {
         onPlaying={() => setBuffering(false)}
         onWaiting={() => setBuffering(true)}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          const sec = e.currentTarget.currentTime;
+          setCurrentTime(sec);
+          if (playSessionRef.current && sec > playSessionRef.current.maxTimeSec) {
+            playSessionRef.current.maxTimeSec = sec;
+          }
+        }}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onEnded={() => playNext(1)}
+        onEnded={() => {
+          flushPlayHistory(true);
+          playNext(1);
+        }}
         onError={() => {
           setBuffering(false);
           setPlaying(false);
           if (currentTrack) {
-            showToast(`《${currentTrack.title}》(${currentTrack.source.toUpperCase()}) 暂无可用直链，建议切换其他音源版本`);
+            showToast(
+              `《${currentTrack.title}》(${currentTrack.source.toUpperCase()}) 暂无可用直链，建议切换其他音源版本`,
+            );
           }
         }}
       />
@@ -325,6 +580,16 @@ export default function App() {
           <span>{toast}</span>
         </div>
       )}
+
+      {/* 登录 / 注册认证弹窗 */}
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onSuccess={(profile, isRegister) => {
+          setUser(profile);
+          showToast(isRegister ? `欢迎加入 MusicFree，${profile.nickname}！` : `欢迎回来，${profile.nickname}`);
+        }}
+      />
 
       {/* ================= 1. 原生无边框桌面标题栏 ================= */}
       <header className="titlebar" data-tauri-drag-region>
@@ -380,10 +645,19 @@ export default function App() {
               <Search size={15} />
               发现与检索
             </button>
+            <button className={`rail-btn ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
+              <ListMusic size={15} />
+              我的歌单
+              {user && <span className="rail-pill">{playlists.length}</span>}
+            </button>
             <button className={`rail-btn ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
               <Heart size={15} />
               我的收藏
               <span className="rail-pill">{favorites.length}</span>
+            </button>
+            <button className={`rail-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
+              <BarChart3 size={15} />
+              听歌洞察
             </button>
             <button className={`rail-btn ${tab === 'lyrics' ? 'active' : ''}`} onClick={() => setTab('lyrics')}>
               <Disc3 size={15} />
@@ -391,7 +665,7 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="rail-section-label" style={{ marginTop: 14 }}>
+          <div className="rail-section-label" style={{ marginTop: 12 }}>
             Engineering
           </div>
           <nav className="rail-nav">
@@ -405,25 +679,51 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="engine-pulse">
-            <div className="pulse-head">
-              <span>
-                <span className={`dot-live ${health ? '' : 'off'}`} />
-                {health ? 'Rust Core Online' : '后端离线'}
-              </span>
-              <Activity size={13} color="#60a5fa" />
-            </div>
-            <div className="pulse-kv">
-              <span>DB</span>
-              <b>{health?.db_driver ?? '--'}</b>
-            </div>
-            <div className="pulse-kv">
-              <span>Cache</span>
-              <b>{health?.cache_backend ?? '--'}</b>
-            </div>
-            <div className="pulse-kv">
-              <span>Uptime</span>
-              <b>{health ? `${health.uptime_secs}s` : '--'}</b>
+          {/* 左侧底部双胶囊：用户身份胶囊 + 后端核心遥测 */}
+          <div className="rail-footer">
+            {user ? (
+              <div className="user-capsule logged">
+                <div className="user-avatar">{(user.nickname || user.username).slice(0, 1).toUpperCase()}</div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="user-name">{user.nickname}</div>
+                  <div className="user-sub">@{user.username}</div>
+                </div>
+                <button className="icon-btn" onClick={handleLogout} title="安全退出登录">
+                  <LogOut size={14} />
+                </button>
+              </div>
+            ) : (
+              <button className="user-capsule guest" onClick={() => setAuthOpen(true)}>
+                <div className="user-avatar guest">
+                  <LogIn size={14} />
+                </div>
+                <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+                  <div className="user-name">登录 / 注册</div>
+                  <div className="user-sub">解锁歌单与听歌洞察</div>
+                </div>
+              </button>
+            )}
+
+            <div className="engine-pulse">
+              <div className="pulse-head">
+                <span>
+                  <span className={`dot-live ${health ? '' : 'off'}`} />
+                  {health ? 'Rust Core Online' : '后端离线'}
+                </span>
+                <Activity size={13} color="#60a5fa" />
+              </div>
+              <div className="pulse-kv">
+                <span>DB</span>
+                <b>{health?.db_driver ?? '--'}</b>
+              </div>
+              <div className="pulse-kv">
+                <span>Cache</span>
+                <b>{health?.cache_backend ?? '--'}</b>
+              </div>
+              <div className="pulse-kv">
+                <span>Uptime</span>
+                <b>{health ? `${health.uptime_secs}s` : '--'}</b>
+              </div>
             </div>
           </div>
         </aside>
@@ -496,11 +796,11 @@ export default function App() {
                   <div className="track-list">
                     {tracks.map((t, i) => {
                       const isCur = currentTrack?.id === t.id;
-                      const isFav = favIdSet.has(t.id);
+                      const isMenuOpen = addMenuTrackId === t.id;
                       return (
                         <div
                           key={t.id}
-                          className={`track-card ${isCur ? 'active' : ''}`}
+                          className={`track-card ${isCur ? 'active' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
                           onClick={() => playTrackList(tracks, i)}
                         >
                           <div className="track-idx">
@@ -540,21 +840,25 @@ export default function App() {
                           <div className="mono" style={{ fontSize: 12, color: 'var(--text-3)' }}>
                             {formatMs(t.duration_ms)}
                           </div>
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <button
-                              className={`icon-btn ${isFav ? 'faved' : ''}`}
-                              onClick={() => toggleFavorite(t)}
-                              title="收藏"
-                            >
-                              <Heart size={15} fill={isFav ? 'currentColor' : 'none'} />
-                            </button>
-                          </div>
+                          {renderTrackActions(t)}
                         </div>
                       );
                     })}
                   </div>
                 )}
               </>
+            )}
+
+            {tab === 'playlists' && (
+              <PlaylistView
+                user={user}
+                playlists={playlists}
+                currentTrackId={currentTrack?.id}
+                onRefreshPlaylists={refreshUserPlaylists}
+                onPlayList={playTrackList}
+                onOpenAuth={() => setAuthOpen(true)}
+                onNotify={showToast}
+              />
             )}
 
             {tab === 'favorites' && (
@@ -567,33 +871,46 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  favoriteTracks.map((t, i) => (
-                    <div key={t.id} className="track-card" onClick={() => playTrackList(favoriteTracks, i)}>
-                      <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
-                      <div className="cover-wrap">
-                        {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={18} color="#64748b" />}
+                  favoriteTracks.map((t, i) => {
+                    const isCur = currentTrack?.id === t.id;
+                    const isMenuOpen = addMenuTrackId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        className={`track-card ${isCur ? 'active' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
+                        onClick={() => playTrackList(favoriteTracks, i)}
+                      >
+                        <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
+                        <div className="cover-wrap">
+                          {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={18} color="#64748b" />}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="t-name">{t.title}</div>
+                          <div className="t-sub">{t.artists}</div>
+                        </div>
+                        <div className="t-album">{t.album || '—'}</div>
+                        <div>
+                          <span className={qualityClass(t.quality_label)}>{t.quality_label}</span>
+                        </div>
+                        <div className="src-tag">{t.source.toUpperCase()}</div>
+                        <div className="mono" style={{ fontSize: 12, color: 'var(--text-3)' }}>
+                          {formatMs(t.duration_ms)}
+                        </div>
+                        {renderTrackActions(t)}
                       </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="t-name">{t.title}</div>
-                        <div className="t-sub">{t.artists}</div>
-                      </div>
-                      <div className="t-album">{t.album || '—'}</div>
-                      <div>
-                        <span className={qualityClass(t.quality_label)}>{t.quality_label}</span>
-                      </div>
-                      <div className="src-tag">{t.source.toUpperCase()}</div>
-                      <div className="mono" style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                        {formatMs(t.duration_ms)}
-                      </div>
-                      <div onClick={(e) => e.stopPropagation()}>
-                        <button className="icon-btn faved" onClick={() => toggleFavorite(t)}>
-                          <Heart size={15} fill="currentColor" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
+            )}
+
+            {tab === 'history' && (
+              <HistoryView
+                user={user}
+                refreshTick={historyRefreshTick}
+                onPlayList={playTrackList}
+                onOpenAuth={() => setAuthOpen(true)}
+              />
             )}
 
             {tab === 'lyrics' && (

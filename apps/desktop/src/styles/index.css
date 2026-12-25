@@ -226,6 +226,10 @@ body,
   border-right: 1px solid var(--border);
   background: rgba(7, 10, 16, 0.56);
   backdrop-filter: blur(22px);
+  overflow-y: auto;
+}
+.rail::-webkit-scrollbar {
+  width: 0;
 }
 
 .rail-section-label {
@@ -289,9 +293,78 @@ body,
   color: var(--text-2);
 }
 
+/* 左侧底部双胶囊容器（用户身份 + 后端引擎） */
+.rail-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-capsule {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.032);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: all 0.16s ease;
+}
+.user-capsule.guest {
+  cursor: pointer;
+}
+.user-capsule.guest:hover {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(96, 165, 250, 0.1);
+}
+.user-capsule.logged {
+  border-color: rgba(96, 165, 250, 0.22);
+  background: linear-gradient(135deg, rgba(96, 165, 250, 0.09), rgba(168, 85, 247, 0.06));
+}
+
+.user-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 750;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 4px 14px rgba(96, 165, 250, 0.35);
+}
+.user-avatar.guest {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.user-name {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-sub {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 左侧底部精简后端引擎胶囊 */
 .engine-pulse {
-  margin-top: auto;
   padding: 11px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -501,8 +574,9 @@ body,
 }
 
 .track-card {
+  position: relative;
   display: grid;
-  grid-template-columns: 34px 44px minmax(200px, 1.8fr) minmax(120px, 1fr) 86px 78px 62px 42px;
+  grid-template-columns: 34px 44px minmax(190px, 1.8fr) minmax(110px, 1fr) 86px 76px 58px 74px;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -511,6 +585,9 @@ body,
   background: rgba(255, 255, 255, 0.016);
   cursor: pointer;
   transition: all 0.15s ease;
+}
+.track-card.menu-open {
+  z-index: 25;
 }
 .track-card:hover {
   background: var(--glass-hover);
@@ -964,4 +1041,393 @@ body,
 }
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* ================= 7. 曲目操作区 & 加入歌单浮层 ================= */
+.action-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.icon-btn.active-btn {
+  background: rgba(96, 165, 250, 0.18);
+  color: var(--accent);
+}
+
+.pl-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 216px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hi);
+  background: rgba(11, 15, 26, 0.96);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 35;
+}
+
+.pl-popover-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2px;
+}
+
+.pl-popover-empty {
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 10px 8px;
+  line-height: 1.45;
+}
+
+.pl-popover-item {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+.pl-popover-item:hover {
+  background: rgba(96, 165, 250, 0.16);
+}
+
+.pl-popover-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-popover-cnt {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* ================= 8. 黑曜石毛玻璃登录 / 注册弹窗 ================= */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(3, 5, 10, 0.74);
+  backdrop-filter: blur(10px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.auth-modal {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  padding: 26px 26px 22px;
+  border-radius: 20px;
+  border: 1px solid var(--border-hi);
+  background:
+    radial-gradient(360px 200px at 90% 0%, rgba(168, 85, 247, 0.18), transparent 65%),
+    radial-gradient(320px 180px at 0% 100%, rgba(96, 165, 250, 0.16), transparent 65%),
+    rgba(12, 16, 28, 0.96);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.modal-close:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.auth-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.34);
+}
+
+.auth-tab {
+  height: 34px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.auth-tab:hover {
+  color: var(--text);
+}
+.auth-tab.active {
+  color: #fff;
+  background: linear-gradient(135deg, rgba(96, 165, 250, 0.28), rgba(168, 85, 247, 0.22));
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.36);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.auth-input-wrap {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hi);
+  background: rgba(0, 0, 0, 0.36);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.auth-input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.14);
+}
+.auth-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font-size: 13px;
+}
+.auth-input-wrap input::placeholder {
+  color: var(--text-3);
+}
+
+.auth-error {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 113, 133, 0.36);
+  background: rgba(251, 113, 133, 0.1);
+  color: #fda4af;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.auth-foot {
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.5;
+  text-align: center;
+  padding-top: 2px;
+}
+
+/* ================= 9. 个人歌单双栏工作台（PlaylistView） ================= */
+.playlist-layout {
+  display: grid;
+  grid-template-columns: 276px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.playlist-col {
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.playlist-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.playlist-create-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  background: rgba(96, 165, 250, 0.06);
+}
+
+.playlist-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pl-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.018);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.pl-item:hover {
+  background: var(--glass-hover);
+  border-color: var(--border);
+}
+.pl-item.active {
+  background: var(--glass-active);
+  border-color: rgba(96, 165, 250, 0.34);
+}
+
+.pl-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+}
+
+.playlist-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pl-detail-head {
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(360px 180px at 95% 0%, rgba(96, 165, 250, 0.14), transparent 65%),
+    rgba(255, 255, 255, 0.028);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* ================= 10. 30 天声学听歌洞察看板（HistoryView） ================= */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(240px 120px at 100% 0%, rgba(96, 165, 250, 0.1), transparent 70%),
+    rgba(255, 255, 255, 0.028);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.kpi-value {
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.kpi-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.insight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.bar-bg {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--cyan));
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.45);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
