@@ -9,11 +9,20 @@
 
 use std::time::Instant;
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    extract::{Extension, State},
+    http::HeaderMap,
+    routing::post,
+    Json, Router,
+};
 use musicfree_types::ApiResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::error::{AppError, AppResult};
+use crate::middleware::auth::OptionalAuthUser;
+use crate::middleware::rate_limit::check_ai_daily_quota;
+use crate::middleware::request_id::RequestId;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -40,13 +49,21 @@ struct RecommendResp {
 /// 否则平滑回退到内置关键词规则，确保没买 API Key 时也能正常联调前端。
 async fn ai_recommend(
     State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    OptionalAuthUser(user): OptionalAuthUser,
+    headers: HeaderMap,
     Json(req): Json<RecommendReq>,
-) -> Json<ApiResponse<RecommendResp>> {
+) -> AppResult<Json<ApiResponse<RecommendResp>>> {
     let start = Instant::now();
     let prompt = req.prompt.trim();
     if prompt.is_empty() {
-        return Json(ApiResponse::err(400, "请输入你此刻的心情或听歌场景", 0));
+        return Err(AppError::BadRequest(
+            "请输入你此刻的心情或听歌场景".to_string(),
+        ));
     }
+
+    // 每日 AI 调用额度保护（按登录用户或来源 IP 计数，防止大模型费用被刷爆）
+    check_ai_daily_quota(&state, &headers, user.as_ref().map(|u| u.user_id.as_str())).await?;
 
     // 分支 1：已配置大模型接口时，发送标准 OpenAI 兼容对话请求并解析结构化 JSON 输出
     if let (Some(base), Some(key)) = (&state.config.llm_base_url, &state.config.llm_api_key) {
@@ -97,14 +114,17 @@ async fn ai_recommend(
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_else(|| vec![prompt.to_string()]);
-                        return Json(ApiResponse::ok(
-                            RecommendResp {
-                                mode: "llm".to_string(),
-                                summary,
-                                keywords,
-                            },
-                            start.elapsed().as_millis() as u64,
-                            false,
+                        return Ok(Json(
+                            ApiResponse::ok(
+                                RecommendResp {
+                                    mode: "llm".to_string(),
+                                    summary,
+                                    keywords,
+                                },
+                                start.elapsed().as_millis() as u64,
+                                false,
+                            )
+                            .with_request_id(req_id.0),
                         ));
                     }
                 }
@@ -137,13 +157,18 @@ async fn ai_recommend(
         ]
     };
 
-    Json(ApiResponse::ok(
-        RecommendResp {
-            mode: "local_fallback".to_string(),
-            summary: format!("已根据「{prompt}」生成精选检索词（在 .env 配置 LLM_API_KEY 后可开启大模型深度策展）"),
-            keywords,
-        },
-        start.elapsed().as_millis() as u64,
-        false,
+    Ok(Json(
+        ApiResponse::ok(
+            RecommendResp {
+                mode: "local_fallback".to_string(),
+                summary: format!(
+                    "已根据「{prompt}」生成精选检索词（在 .env 配置 LLM_API_KEY 后可开启大模型深度策展）"
+                ),
+                keywords,
+            },
+            start.elapsed().as_millis() as u64,
+            false,
+        )
+        .with_request_id(req_id.0),
     ))
 }

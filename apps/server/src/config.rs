@@ -27,6 +27,12 @@ pub struct AppConfig {
     pub jwt_refresh_ttl_days: i64,
     /// 搜歌结果缓存有效期（秒），默认 300 秒
     pub search_cache_ttl_secs: u64,
+    /// 搜歌接口每分钟限流次数（按 IP / UserID，默认 30 次/分钟）
+    pub rate_limit_search_per_min: u64,
+    /// 登录/注册防撞库每分钟限流次数（按 IP，默认 15 次/分钟）
+    pub rate_limit_auth_per_min: u64,
+    /// AI 推荐接口每日调用配额（按 UserID / IP，默认 30 次/天）
+    pub rate_limit_ai_per_day: u64,
     /// 预留 AI 后端配置：OpenAI 兼容接口地址（如 DeepSeek / OpenAI / OneAPI）
     pub llm_base_url: Option<String>,
     /// 预留 AI 后端配置：大模型 API Key
@@ -71,6 +77,18 @@ impl AppConfig {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(300);
+        let rate_limit_search_per_min = env::var("RATE_LIMIT_SEARCH_PER_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30);
+        let rate_limit_auth_per_min = env::var("RATE_LIMIT_AUTH_PER_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(15);
+        let rate_limit_ai_per_day = env::var("RATE_LIMIT_AI_PER_DAY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30);
 
         let opt_env = |k: &str| {
             env::var(k)
@@ -88,6 +106,9 @@ impl AppConfig {
             jwt_access_ttl_secs,
             jwt_refresh_ttl_days,
             search_cache_ttl_secs,
+            rate_limit_search_per_min,
+            rate_limit_auth_per_min,
+            rate_limit_ai_per_day,
             llm_base_url: opt_env("LLM_BASE_URL"),
             llm_api_key: opt_env("LLM_API_KEY"),
             llm_model: opt_env("LLM_MODEL"),

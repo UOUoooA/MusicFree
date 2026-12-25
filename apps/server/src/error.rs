@@ -44,6 +44,13 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
+    /// 42901：触发 Redis/内存滑动窗口限流或 AI 每日配额耗尽（携带建议重试等待秒数）
+    #[error("{message}")]
+    TooManyRequests {
+        message: String,
+        retry_after_secs: u64,
+    },
+
     /// 50201：上游音源或外部 AI 接口调用失败
     #[error("{0}")]
     Upstream(String),
@@ -63,6 +70,9 @@ impl AppError {
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, 40301, msg.clone()),
             Self::NotFound(msg) => (StatusCode::NOT_FOUND, 40401, msg.clone()),
             Self::Conflict(msg) => (StatusCode::CONFLICT, 40901, msg.clone()),
+            Self::TooManyRequests { message, .. } => {
+                (StatusCode::TOO_MANY_REQUESTS, 42901, message.clone())
+            }
             Self::Upstream(msg) => (StatusCode::BAD_GATEWAY, 50201, msg.clone()),
             Self::Internal(err) => {
                 // 仅在服务端记录完整错误链路，对外返回脱敏文案
@@ -85,8 +95,21 @@ impl From<sqlx::Error> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let retry_after = match &self {
+            Self::TooManyRequests {
+                retry_after_secs, ..
+            } => Some(*retry_after_secs),
+            _ => None,
+        };
         let (status, code, message) = self.to_parts();
         let body = Json(ApiResponse::<()>::err(code, message, 0));
-        (status, body).into_response()
+        let mut resp = (status, body).into_response();
+        if let Some(secs) = retry_after {
+            if let Ok(val) = axum::http::HeaderValue::from_str(&secs.max(1).to_string()) {
+                resp.headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, val);
+            }
+        }
+        resp
     }
 }

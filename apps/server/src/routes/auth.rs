@@ -21,6 +21,7 @@ use serde::Deserialize;
 
 use crate::error::AppResult;
 use crate::middleware::auth::AuthUser;
+use crate::middleware::rate_limit::{check_rate_limit, resolve_subject};
 use crate::middleware::request_id::RequestId;
 use crate::services::auth_service::{self, LoginInput, RegisterInput};
 use crate::state::AppState;
@@ -95,6 +96,17 @@ async fn register(
     Json(req): Json<RegisterReq>,
 ) -> AppResult<Json<ApiResponse<AuthResponse>>> {
     let start = Instant::now();
+    // 防恶意批量注册：按来源 IP 限流
+    let subject = resolve_subject(&headers, None);
+    check_rate_limit(
+        &state,
+        "auth",
+        &subject,
+        state.config.rate_limit_auth_per_min,
+        60,
+        "注册或登录尝试过于频繁",
+    )
+    .await?;
     let (device_name, ip_address) = extract_client_meta(&headers, req.device_name);
 
     let data = auth_service::register(
@@ -122,6 +134,17 @@ async fn login(
     Json(req): Json<LoginReq>,
 ) -> AppResult<Json<ApiResponse<AuthResponse>>> {
     let start = Instant::now();
+    // 防暴力撞库：按来源 IP 限流
+    let subject = resolve_subject(&headers, None);
+    check_rate_limit(
+        &state,
+        "auth",
+        &subject,
+        state.config.rate_limit_auth_per_min,
+        60,
+        "注册或登录尝试过于频繁",
+    )
+    .await?;
     let (device_name, ip_address) = extract_client_meta(&headers, req.device_name);
 
     let data = auth_service::login(

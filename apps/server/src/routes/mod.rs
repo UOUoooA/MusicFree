@@ -12,6 +12,7 @@
 pub mod ai;
 pub mod auth;
 pub mod favorites;
+pub mod history;
 pub mod music;
 pub mod playlists;
 
@@ -32,6 +33,7 @@ pub fn api_router() -> Router<AppState> {
         .nest("/auth", auth::router())
         .nest("/playlists", playlists::router())
         .nest("/favorites", favorites::router())
+        .nest("/history", history::router())
         .nest("/music", music::router())
         .nest("/ai", ai::router())
 }

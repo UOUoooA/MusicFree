@@ -210,6 +210,54 @@ pub struct PlaylistSummary {
     pub created_at: DateTime<Utc>,
 }
 
+/// 单条播放历史视图（联表 tracks 返回完整曲目快照 + 本次收听时长）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayHistoryItem {
+    pub id: i64,
+    pub track_id: String,
+    pub source: String,
+    pub source_id: String,
+    pub title: String,
+    pub artists: String,
+    pub album: String,
+    pub duration_ms: i64,
+    pub cover_url: Option<String>,
+    pub quality_label: String,
+    pub ext: String,
+    /// 本次实际收听时长（毫秒），用于区分有效收听与秒切
+    pub played_ms: i64,
+    pub played_at: DateTime<Utc>,
+}
+
+/// Top 曲目统计项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopTrackStat {
+    pub track_id: String,
+    pub title: String,
+    pub artists: String,
+    pub cover_url: Option<String>,
+    pub play_count: i64,
+    pub total_played_ms: i64,
+}
+
+/// Top 歌手统计项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopArtistStat {
+    pub artist: String,
+    pub play_count: i64,
+}
+
+/// 用户听歌统计洞察（既用于前端个人看板，也是 Phase 3 AI 听歌画像的核心输入）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListeningStats {
+    pub window_days: i64,
+    pub total_plays: i64,
+    pub unique_tracks: i64,
+    pub total_played_ms: i64,
+    pub top_tracks: Vec<TopTrackStat>,
+    pub top_artists: Vec<TopArtistStat>,
+}
+
 /// 统一 REST API 响应信封（全站所有 JSON 接口必须遵守）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse<T> {

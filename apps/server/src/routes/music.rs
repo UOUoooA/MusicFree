@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -21,6 +21,10 @@ use axum::{
 use musicfree_types::{ApiResponse, LyricPayload, MusicSource, SearchResult, SourceInfo};
 use serde::{Deserialize, Serialize};
 
+use crate::error::{AppError, AppResult};
+use crate::middleware::auth::OptionalAuthUser;
+use crate::middleware::rate_limit::{check_rate_limit, resolve_subject};
+use crate::middleware::request_id::RequestId;
 use crate::state::AppState;
 
 /// 挂载音乐模块全部子路由
@@ -46,16 +50,31 @@ struct SearchParams {
     limit: Option<usize>,
 }
 
-/// 多源并发搜歌（带二级缓存：优先命中 Redis / Moka，未命中再实时并发请求）
+/// 多源并发搜歌（含 Redis/内存限流 + 二级缓存 + 空结果短缓存防穿透）
 async fn search_tracks(
     State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    OptionalAuthUser(user): OptionalAuthUser,
+    headers: HeaderMap,
     Query(params): Query<SearchParams>,
-) -> Json<ApiResponse<SearchResult>> {
+) -> AppResult<Json<ApiResponse<SearchResult>>> {
     let start = Instant::now();
     let q = params.q.trim();
     if q.is_empty() {
-        return Json(ApiResponse::err(400, "搜索关键词不能为空", 0));
+        return Err(AppError::BadRequest("搜索关键词不能为空".to_string()));
     }
+
+    // 搜歌频率保护：防止脚本高频刷爆上游音源接口
+    let subject = resolve_subject(&headers, user.as_ref().map(|u| u.user_id.as_str()));
+    check_rate_limit(
+        &state,
+        "search",
+        &subject,
+        state.config.rate_limit_search_per_min,
+        60,
+        "搜歌太快啦，请稍作休息",
+    )
+    .await?;
 
     // 解析逗号分隔的音源列表，未传则默认搜索全部 4 个音源
     let sources: Vec<MusicSource> = params
@@ -84,33 +103,28 @@ async fn search_tracks(
     // 1. 先查缓存，命中时响应里标记 cache_hit = true
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(result) = serde_json::from_str::<SearchResult>(&cached) {
-            return Json(ApiResponse::ok(
-                result,
-                start.elapsed().as_millis() as u64,
-                true,
+            return Ok(Json(
+                ApiResponse::ok(result, start.elapsed().as_millis() as u64, true)
+                    .with_request_id(req_id.0),
             ));
         }
     }
 
     // 2. 缓存未命中，触发 Rust 多源异步并发引擎
     let result = state.engine.search(q, &sources, limit).await;
-    if result.total > 0 {
-        if let Ok(serialized) = serde_json::to_string(&result) {
-            state
-                .cache
-                .set(
-                    &cache_key,
-                    &serialized,
-                    Some(state.config.search_cache_ttl_secs),
-                )
-                .await;
-        }
+    if let Ok(serialized) = serde_json::to_string(&result) {
+        // 防缓存穿透：有结果按配置缓存 5 分钟，空结果也短缓存 30 秒避免恶意词反复穿透上游
+        let ttl = if result.total > 0 {
+            state.config.search_cache_ttl_secs
+        } else {
+            30
+        };
+        state.cache.set(&cache_key, &serialized, Some(ttl)).await;
     }
 
-    Json(ApiResponse::ok(
-        result,
-        start.elapsed().as_millis() as u64,
-        false,
+    Ok(Json(
+        ApiResponse::ok(result, start.elapsed().as_millis() as u64, false)
+            .with_request_id(req_id.0),
     ))
 }
 

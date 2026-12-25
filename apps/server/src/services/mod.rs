@@ -5,4 +5,5 @@
 // =============================================================================
 
 pub mod auth_service;
+pub mod history_service;
 pub mod playlist_service;

@@ -4,5 +4,6 @@
 //   - playlist_repo: 曲目快照表（tracks）、歌单表（playlists）、歌单关联表（playlist_tracks）
 // =============================================================================
 
+pub mod history_repo;
 pub mod playlist_repo;
 pub mod user_repo;
