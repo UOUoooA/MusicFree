@@ -4,6 +4,7 @@
 //       让 Handler 层只专注 HTTP 协议转换，Repository 层只专注纯 SQL 读写。
 // =============================================================================
 
+pub mod ai_service;
 pub mod auth_service;
 pub mod discover_service;
 pub mod history_service;

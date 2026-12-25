@@ -292,6 +292,30 @@ pub struct DiscoverPayload {
     pub quick_picks: Vec<Track>,
 }
 
+/// AI 音乐顾问会话概览（映射 ai_conversations 表）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiConversationSummary {
+    pub id: String,
+    pub title: String,
+    pub model: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// AI 多轮对话单条消息（映射 ai_messages 表，assistant 消息携带当轮推荐曲目）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiChatMessage {
+    pub id: i64,
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// 统一 REST API 响应信封（全站所有 JSON 接口必须遵守）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse<T> {

@@ -193,11 +193,39 @@ export interface ApiEnvelope<T> {
   cache_hit: boolean;
 }
 
-/** AI 语义推荐返回 */
+/** AI 语义推荐返回（旧一次性接口） */
 export interface AiRecommendData {
   mode: string;
   summary: string;
   keywords: string[];
+}
+
+/** AI 音乐顾问历史会话概览 */
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** AI 多轮对话消息（assistant 消息携带当轮召回的真实高清曲目） */
+export interface AiChatMessage {
+  id: number;
+  conversation_id: string;
+  role: 'user' | 'assistant' | string;
+  content: string;
+  keywords: string[];
+  tracks: Track[];
+  created_at: string;
+}
+
+/** SSE 流式对话回调钩子 */
+export interface AiStreamCallbacks {
+  onMeta?: (meta: { conversation_id: string | null; title: string; personalized: boolean }) => void;
+  onDelta?: (text: string) => void;
+  onTracks?: (payload: { keywords: string[]; tracks: Track[] }) => void;
+  onDone?: (payload: { conversation_id: string | null; message_id: number | null; model: string }) => void;
 }
 
 /** 携带后端业务错误码的统一异常类，方便组件精准提示用户 */
@@ -394,12 +422,119 @@ export const api = {
       method: 'DELETE',
     }),
 
-  /** AI 语义策展推荐（含每日额度限流） */
+  /** AI 语义策展推荐（旧一次性接口） */
   aiRecommend: (prompt: string) =>
     request<AiRecommendData>('/api/v1/ai/recommend', {
       method: 'POST',
       body: JSON.stringify({ prompt }),
     }),
+
+  /** Phase 3：AI 多轮记忆与真 SSE 流式音乐顾问 */
+  ai: {
+    listConversations: () => request<AiConversationSummary[]>('/api/v1/ai/conversations'),
+
+    getMessages: (conversationId: string) =>
+      request<AiChatMessage[]>(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/messages`),
+
+    deleteConversation: (conversationId: string) =>
+      request<boolean>(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`, {
+        method: 'DELETE',
+      }),
+
+    /**
+     * 通过 fetch + ReadableStream 消费标准 SSE 事件流（支持 Bearer Token、40101 自动静默续期与中断取消）
+     */
+    chatStream: async (
+      params: { prompt: string; conversation_id?: string | null },
+      callbacks: AiStreamCallbacks,
+      signal?: AbortSignal,
+      allowRetry = true,
+    ): Promise<void> => {
+      const base = getServerBaseUrl();
+      const token = getAccessToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch(`${base}/api/v1/ai/chat/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          prompt: params.prompt,
+          conversation_id: params.conversation_id || undefined,
+        }),
+        signal,
+      });
+
+      if (!res.ok) {
+        let code = res.status;
+        let message = `请求失败 (HTTP ${res.status})`;
+        try {
+          const errJson = (await res.json()) as ApiEnvelope<unknown>;
+          code = errJson.code || res.status;
+          message = errJson.message || message;
+        } catch {
+          /* 忽略非 JSON 错误体 */
+        }
+        // 遇到 40101 短期 JWT 过期自动单飞静默续期并重连流
+        if (res.status === 401 && code === 40101 && allowRetry) {
+          const refreshed = await trySilentRefresh();
+          if (refreshed) {
+            return api.ai.chatStream(params, callbacks, signal, false);
+          }
+        }
+        throw new ApiError(code, message, res.status);
+      }
+
+      if (!res.body) {
+        throw new ApiError(500, '流式响应体为空', 500);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      const dispatchBlock = (rawBlock: string) => {
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of rawBlock.split(/\r?\n/)) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        const dataStr = dataLines.join('\n');
+        if (!dataStr) return;
+
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (eventName === 'meta') callbacks.onMeta?.(parsed);
+          else if (eventName === 'delta' && typeof parsed.text === 'string') callbacks.onDelta?.(parsed.text);
+          else if (eventName === 'tracks') callbacks.onTracks?.(parsed);
+          else if (eventName === 'done') callbacks.onDone?.(parsed);
+        } catch {
+          /* 忽略无法解析的心跳或残块 */
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          if (block.trim()) dispatchBlock(block);
+        }
+      }
+      if (buffer.trim()) {
+        dispatchBlock(buffer);
+      }
+    },
+  },
 
   /** 账号注册、登录、资料查询与安全登出 */
   auth: {

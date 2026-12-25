@@ -43,6 +43,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AiStudioView } from './components/AiStudioView';
 import { AuthModal } from './components/AuthModal';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
@@ -55,7 +56,6 @@ import {
   getServerBaseUrl,
   setOnAuthExpired,
   setServerBaseUrl,
-  type AiRecommendData,
   type DiscoverPayload,
   type FavoriteRecord,
   type HealthStatus,
@@ -67,8 +67,8 @@ import {
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
 
-/** 主舞台视图标签联合类型 */
-type Tab = 'discover' | 'search' | 'playlists' | 'favorites' | 'history' | 'lyrics' | 'ai' | 'backend';
+/** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，不再占用左侧导航） */
+type Tab = 'discover' | 'search' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
 
 /** 播放器循环与随机模式 */
 type PlayMode = 'loop' | 'single' | 'shuffle';
@@ -150,17 +150,13 @@ export default function App() {
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [playMode, setPlayMode] = useState<PlayMode>('loop');
   const [queueOpen, setQueueOpen] = useState(false);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
-
-  // AI 推荐状态
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<AiRecommendData | null>(null);
 
   const currentTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
   const favIdSet = useMemo(() => new Set(favorites.map((f) => f.track_id)), [favorites]);
@@ -298,6 +294,7 @@ export default function App() {
       } else if (e.key === 'Escape') {
         setPickerTrack(null);
         setQueueOpen(false);
+        setLyricsOpen(false);
         setAccountMenuOpen(false);
       } else if (
         e.code === 'Space' &&
@@ -321,10 +318,10 @@ export default function App() {
   }, [volume]);
 
   useEffect(() => {
-    if (tab === 'lyrics' && activeLyricRef.current) {
+    if (lyricsOpen && activeLyricRef.current) {
       activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [activeLyricIdx, tab]);
+  }, [activeLyricIdx, lyricsOpen]);
 
   /** 冲刷并上报当前曲目的播放历史 */
   const flushPlayHistory = useCallback((isTrackEnded = false) => {
@@ -551,20 +548,6 @@ export default function App() {
     setVolume(ratio);
   };
 
-  /** 调用 AI 语义推荐接口 */
-  const runAiRecommend = async () => {
-    if (!aiPrompt.trim()) return;
-    setAiLoading(true);
-    try {
-      const res = await api.aiRecommend(aiPrompt);
-      if (res.code === 0 && res.data) setAiResult(res.data);
-    } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'AI 推荐暂不可用');
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
   const favoriteTracks: Track[] = useMemo(
     () =>
       favorites.map((f) => ({
@@ -739,22 +722,27 @@ export default function App() {
           </div>
 
           <div className="rail-scroll">
-            {/* 核心探索导航 */}
+            {/* 核心探索导航（歌词已升格为底部一键沉浸浮层，不再占用左侧菜单） */}
             <nav className="rail-nav">
               <button
                 className={`rail-btn ${tab === 'discover' || tab === 'search' ? 'active' : ''}`}
-                onClick={() => setTab('discover')}
+                onClick={() => {
+                  setLyricsOpen(false);
+                  setTab('discover');
+                }}
               >
                 <Compass size={18} strokeWidth={1.9} />
                 <span>发现</span>
               </button>
-              <button className={`rail-btn ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
+              <button
+                className={`rail-btn ${tab === 'ai' ? 'active' : ''}`}
+                onClick={() => {
+                  setLyricsOpen(false);
+                  setTab('ai');
+                }}
+              >
                 <Sparkles size={18} strokeWidth={1.9} />
                 <span>AI 推荐</span>
-              </button>
-              <button className={`rail-btn ${tab === 'lyrics' ? 'active' : ''}`} onClick={() => setTab('lyrics')}>
-                <Disc3 size={18} strokeWidth={1.9} />
-                <span>歌词</span>
               </button>
             </nav>
 
@@ -765,7 +753,10 @@ export default function App() {
             <nav className="rail-nav">
               <button
                 className={`rail-btn ${tab === 'favorites' ? 'active' : ''}`}
-                onClick={() => setTab('favorites')}
+                onClick={() => {
+                  setLyricsOpen(false);
+                  setTab('favorites');
+                }}
               >
                 <Heart
                   size={18}
@@ -776,7 +767,13 @@ export default function App() {
                 <span>我喜欢的音乐</span>
                 {favorites.length > 0 && <span className="rail-pill">{favorites.length}</span>}
               </button>
-              <button className={`rail-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
+              <button
+                className={`rail-btn ${tab === 'history' ? 'active' : ''}`}
+                onClick={() => {
+                  setLyricsOpen(false);
+                  setTab('history');
+                }}
+              >
                 <Clock3 size={18} strokeWidth={1.9} />
                 <span>最近播放</span>
               </button>
@@ -826,6 +823,7 @@ export default function App() {
                         key={pl.id}
                         className={`rail-pl-item ${isActive ? 'active' : ''}`}
                         onClick={() => {
+                          setLyricsOpen(false);
                           setSelectedPlaylistId(pl.id);
                           setTab('playlists');
                         }}
@@ -1017,7 +1015,7 @@ export default function App() {
             </div>
           </header>
 
-          <div className="stage-scroll">
+          <div className={`stage-scroll ${tab === 'ai' ? 'no-pad' : ''}`}>
             {/* 发现页：三层高清唱片画廊 */}
             {tab === 'discover' && (
               <DiscoverView
@@ -1287,83 +1285,20 @@ export default function App() {
               />
             )}
 
-            {tab === 'lyrics' && (
-              <div className="lyric-theater">
-                <div className="vinyl-card">
-                  {currentTrack?.cover_url ? (
-                    <img className="vinyl-cover" src={currentTrack.cover_url} alt="" />
-                  ) : (
-                    <div className="vinyl-cover placeholder">
-                      <Disc3 size={64} className="muted-icon" />
-                    </div>
-                  )}
-                  <div style={{ textAlign: 'center' }}>
-                    <div className="vinyl-title">{currentTrack?.title || '暂未播放'}</div>
-                    <div className="vinyl-sub">
-                      {currentTrack ? `${currentTrack.artists} · ${currentTrack.quality_label}` : '点播任意歌曲开启歌词'}
-                    </div>
-                  </div>
-                </div>
-                <div className="lyric-scroll">
-                  {lyrics.length === 0 ? (
-                    <div className="empty-desc">暂无同步歌词</div>
-                  ) : (
-                    lyrics.map((l, idx) => (
-                      <div
-                        key={`${l.time}-${idx}`}
-                        ref={idx === activeLyricIdx ? activeLyricRef : null}
-                        className={`lyric-item ${idx === activeLyricIdx ? 'active' : ''}`}
-                        onClick={() => {
-                          if (audioRef.current) {
-                            audioRef.current.currentTime = l.time;
-                            setCurrentTime(l.time);
-                          }
-                        }}
-                      >
-                        {l.text}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-
             {tab === 'ai' && (
-              <div className="panel-card">
-                <div className="panel-title">
-                  <Sparkles size={20} />
-                  AI 灵感选歌
-                </div>
-                <div className="panel-desc">
-                  说说你此刻的心情、场景或想听的感觉，为你挑选最贴合当下氛围的歌曲。
-                </div>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <input
-                    className="field-input"
-                    value={aiPrompt}
-                    onChange={(e) => setAiPrompt(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && runAiRecommend()}
-                    placeholder="例如：雨夜开车，想要温柔松弛、带点爵士氛围的中文歌..."
-                  />
-                  <button className="btn-primary lg" onClick={runAiRecommend} disabled={aiLoading}>
-                    {aiLoading ? '挑选灵感中...' : '开始推荐'}
-                  </button>
-                </div>
-                {aiResult && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 6 }}>
-                    <div className="panel-desc" style={{ color: 'var(--text)' }}>
-                      {aiResult.summary}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {aiResult.keywords.map((kw) => (
-                        <button key={kw} className="btn-soft lg" onClick={() => doSearch(kw)}>
-                          听听「{kw}」
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <AiStudioView
+                user={user}
+                currentTrackId={currentTrack?.id}
+                playing={playing}
+                favIdSet={favIdSet}
+                onPlayList={playTrackList}
+                onSearchKeyword={(kw) => doSearch(kw)}
+                onToggleFavorite={toggleFavorite}
+                onOpenAddMenu={openPlaylistPicker}
+                onRefreshPlaylists={refreshUserPlaylists}
+                onOpenAuth={() => setAuthOpen(true)}
+                onNotify={showToast}
+              />
             )}
 
             {/* 服务与节点设置（收纳在右上角头像菜单中，不打扰日常听歌） */}
@@ -1420,6 +1355,64 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {/* 独立全舞台沉浸歌词浮层（点左下角封面或底栏「词」弹出，收起无损回到原页） */}
+          {lyricsOpen && (
+            <section className="lyrics-overlay">
+              {currentTrack?.cover_url && (
+                <div
+                  className="lyrics-overlay-bg"
+                  style={{ backgroundImage: `url(${currentTrack.cover_url})` }}
+                />
+              )}
+              <div className="lyrics-overlay-top">
+                <button className="btn-soft" onClick={() => setLyricsOpen(false)} title="收起歌词 (Esc)">
+                  <ChevronDown size={16} />
+                  收起歌词
+                </button>
+              </div>
+              <div className="lyric-theater">
+                <div className="vinyl-card">
+                  {currentTrack?.cover_url ? (
+                    <img className="vinyl-cover" src={currentTrack.cover_url} alt="" />
+                  ) : (
+                    <div className="vinyl-cover placeholder">
+                      <Disc3 size={68} className="muted-icon" />
+                    </div>
+                  )}
+                  <div style={{ textAlign: 'center' }}>
+                    <div className="vinyl-title">{currentTrack?.title || '暂未播放'}</div>
+                    <div className="vinyl-sub">
+                      {currentTrack ? `${currentTrack.artists} · ${currentTrack.quality_label}` : '点播任意歌曲开启同步歌词'}
+                    </div>
+                  </div>
+                </div>
+                <div className="lyric-scroll">
+                  {lyrics.length === 0 ? (
+                    <div className="empty-desc">
+                      {currentTrack ? '当前歌曲暂无同步歌词' : '播放任意一首歌，这里会随旋律逐句滚动歌词'}
+                    </div>
+                  ) : (
+                    lyrics.map((l, idx) => (
+                      <div
+                        key={`${l.time}-${idx}`}
+                        ref={idx === activeLyricIdx ? activeLyricRef : null}
+                        className={`lyric-item ${idx === activeLyricIdx ? 'active' : ''}`}
+                        onClick={() => {
+                          if (audioRef.current) {
+                            audioRef.current.currentTime = l.time;
+                            setCurrentTime(l.time);
+                          }
+                        }}
+                      >
+                        {l.text}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* 右侧滑出：当前播放队列抽屉 */}
           {queueOpen && (
@@ -1495,7 +1488,11 @@ export default function App() {
       {/* ================= 2. 贴底全宽精密播放控制台 ================= */}
       <footer className="player-bar">
         <div className="dock-left">
-          <div className="dock-track" onClick={() => setTab(tab === 'lyrics' ? 'discover' : 'lyrics')}>
+          <div
+            className="dock-track"
+            onClick={() => setLyricsOpen((v) => !v)}
+            title={lyricsOpen ? '收起沉浸歌词' : '展开沉浸歌词'}
+          >
             <div className="dock-cover">
               {currentTrack?.cover_url ? (
                 <img src={currentTrack.cover_url} alt="" />
@@ -1560,9 +1557,9 @@ export default function App() {
               <SkipForward size={17} />
             </button>
             <button
-              className={`icon-btn lrc-btn ${tab === 'lyrics' ? 'active-btn' : ''}`}
-              onClick={() => setTab(tab === 'lyrics' ? 'discover' : 'lyrics')}
-              title="歌词"
+              className={`icon-btn lrc-btn ${lyricsOpen ? 'active-btn' : ''}`}
+              onClick={() => setLyricsOpen((v) => !v)}
+              title={lyricsOpen ? '收起歌词' : '展开歌词'}
             >
               词
             </button>

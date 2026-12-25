@@ -683,6 +683,12 @@ body,
   overflow-y: auto;
   padding: 8px 32px 40px;
 }
+.stage-scroll.no-pad {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 .stage-scroll::-webkit-scrollbar {
   width: 6px;
 }
@@ -1603,13 +1609,49 @@ body,
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* ================= 7. 沉浸歌词剧场 ================= */
-.lyric-theater {
-  display: grid;
-  grid-template-columns: 320px 1fr;
-  gap: 52px;
-  height: calc(100vh - 180px);
+/* ================= 7. 全舞台沉浸歌词浮层 ================= */
+.lyrics-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  background: #101014;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 36px 28px;
+  overflow: hidden;
+}
+
+.lyrics-overlay-bg {
+  position: absolute;
+  inset: -60px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(110px) saturate(1.15);
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+.lyrics-overlay-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.lyric-theater {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 64px;
+  align-items: center;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 .vinyl-card {
@@ -1617,17 +1659,18 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 20px;
-  padding: 26px;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  padding: 28px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(24, 24, 30, 0.72);
+  backdrop-filter: blur(22px);
 }
 .vinyl-cover {
-  width: 256px;
-  height: 256px;
-  border-radius: 12px;
+  width: 280px;
+  height: 280px;
+  border-radius: 14px;
   object-fit: cover;
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.56);
+  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.6);
 }
 .vinyl-cover.placeholder {
   display: grid;
@@ -1789,6 +1832,12 @@ body,
   gap: 8px;
   transition: background 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
 }
+.btn-primary.sm {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
 .btn-primary.lg {
   height: 42px;
   padding: 0 22px;
@@ -1819,6 +1868,12 @@ body,
   align-items: center;
   gap: 6px;
   transition: all 0.14s ease;
+}
+.btn-soft.sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  border-radius: 8px;
 }
 .btn-soft.lg {
   height: 42px;
@@ -2374,4 +2429,451 @@ body,
   border-radius: 999px;
   background: var(--ink-primary);
   transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ================= 12. Phase 3：全满屏双栏 AI 音乐顾问工作室 ================= */
+.ai-studio {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 244px 1fr;
+  border-top: 1px solid var(--border);
+}
+
+.ai-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 14px;
+  border-right: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.014);
+  min-height: 0;
+}
+
+.ai-new-btn {
+  width: 100%;
+  justify-content: center;
+  height: 38px;
+}
+
+.ai-conv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ai-conv-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.ai-conv-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+}
+
+.ai-conv-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 4px 8px 8px;
+}
+
+.ai-conv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-conv-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.ai-conv-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.ai-conv-item.active {
+  background: var(--surface-active);
+  color: var(--text);
+  font-weight: 560;
+}
+
+.ai-conv-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-conv-del {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  padding: 3px;
+  border-radius: 5px;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.ai-conv-item:hover .ai-conv-del {
+  opacity: 1;
+}
+.ai-conv-del:hover {
+  color: #fda4af;
+  background: var(--rose-soft);
+}
+
+.ai-conv-guest {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 4px;
+}
+
+.ai-conv-empty {
+  font-size: 12.5px;
+  color: var(--text-3);
+  line-height: 1.6;
+  padding: 6px 6px;
+}
+
+.ai-taste-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.028);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* 右侧 AI 选歌主舞台 */
+.ai-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.ai-messages-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 36px 24px;
+}
+.ai-messages-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.ai-messages-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+}
+
+/* 饱满欢迎态：居中引导 + 2x3 场景灵感卡片网格 */
+.ai-welcome {
+  max-width: 900px;
+  margin: 24px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.ai-welcome-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ai-welcome-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+}
+
+.ai-welcome-title {
+  font-size: 30px;
+  font-weight: 740;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.ai-welcome-sub {
+  font-size: 15px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+.ai-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ai-scene-card {
+  padding: 18px 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.ai-scene-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-hi);
+  background: var(--surface-2);
+}
+
+.ai-scene-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+}
+
+.ai-scene-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.ai-scene-desc {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* 对话消息流 */
+.ai-thread {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ai-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.ai-msg-row.user {
+  flex-direction: row-reverse;
+}
+
+.ai-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.ai-avatar.bot {
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+}
+.ai-avatar.user {
+  background: var(--ink-primary);
+  color: var(--ink-on-primary);
+}
+
+.ai-msg-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ai-msg-row.user .ai-msg-body {
+  align-items: flex-end;
+}
+
+.ai-bubble {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--text);
+}
+.ai-bubble.user {
+  max-width: 72%;
+  padding: 11px 16px;
+  border-radius: 14px 4px 14px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+}
+.ai-bubble.assistant {
+  max-width: 100%;
+  padding: 4px 0;
+}
+
+.ai-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  animation: blinkCursor 0.85s ease-in-out infinite;
+}
+@keyframes blinkCursor {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+
+.ai-fetching-tracks {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+/* 对话内嵌的高清推荐曲目卡片组 */
+.ai-track-pack {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.ai-pack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ai-pack-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.ai-pack-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.ai-kw-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-kw-label {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.ai-kw-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.ai-kw-chip:hover {
+  color: var(--text);
+  border-color: var(--border-hi);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* 底部吸底胶囊输入栏 */
+.ai-composer {
+  margin: 0 36px 20px;
+  max-width: 920px;
+  width: calc(100% - 72px);
+  align-self: center;
+  height: 50px;
+  padding: 0 8px 0 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: border-color 0.16s ease;
+}
+.ai-composer:focus-within {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.ai-composer input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font-size: 14px;
+}
+.ai-composer input::placeholder {
+  color: var(--text-3);
+}
+
+.ai-send-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: none;
+  background: var(--ink-primary);
+  color: var(--ink-on-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: opacity 0.14s ease, transform 0.12s ease;
+}
+.ai-send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.ai-send-btn:hover:not(:disabled) {
+  background: #ffffff;
+}
+.ai-send-btn.stop {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border: 1px solid rgba(244, 63, 94, 0.35);
 }
