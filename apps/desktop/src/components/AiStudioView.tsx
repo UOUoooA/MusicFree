@@ -46,6 +46,7 @@ import {
   type UserAiConfig,
 } from '../lib/aiConfig';
 import { AiConfigModal } from './AiConfigModal';
+import { AiMarkdown } from './AiMarkdown';
 import { ArtistLinks } from './ArtistLinks';
 
 interface AiStudioViewProps {
@@ -528,8 +529,16 @@ export function AiStudioView({
 
                     <div className="ai-msg-body">
                       <div className={`ai-bubble ${isUser ? 'user' : 'assistant'}`}>
-                        {msg.content || (isThisStreaming ? '正在思考...' : '')}
-                        {isThisStreaming && !isFetchingTracks && <span className="ai-cursor" />}
+                        {isUser ? (
+                          msg.content
+                        ) : msg.content ? (
+                          <AiMarkdown content={msg.content} streaming={isThisStreaming && !isFetchingTracks} />
+                        ) : isThisStreaming ? (
+                          <span className="ai-thinking">
+                            正在思考
+                            <span className="ai-cursor" />
+                          </span>
+                        ) : null}
                       </div>
 
                       {!isUser && isFetchingTracks && (

@@ -131,9 +131,10 @@ export default function App() {
   const [artistError, setArtistError] = useState<string | null>(null);
   const artistReqSeqRef = useRef(0);
 
-  // 发现页真实三层唱片画廊数据与「换一批」批次索引
+  // 发现页真实三层唱片画廊数据与双区独立「换一批」批次索引
   const [discoverData, setDiscoverData] = useState<DiscoverPayload | null>(null);
   const [discoverBatch, setDiscoverBatch] = useState(0);
+  const [discoverHeroBatch, setDiscoverHeroBatch] = useState(0);
   const [discoverLoading, setDiscoverLoading] = useState(false);
 
   // 账号、右上角悬浮菜单、歌单直出与通用「添加到歌单」选择器
@@ -202,11 +203,11 @@ export default function App() {
     else await win.close();
   };
 
-  /** 拉取发现页真实高清唱片画廊 */
-  const loadDiscover = useCallback(async (batch: number) => {
+  /** 拉取发现页真实高清唱片画廊（融合用户听歌画像 + 双区独立换一批） */
+  const loadDiscover = useCallback(async (batch: number, heroBatch: number) => {
     setDiscoverLoading(true);
     try {
-      const res = await api.discover(batch);
+      const res = await api.discover(batch, heroBatch);
       if (res.code === 0 && res.data) {
         setDiscoverData(res.data);
       }
@@ -270,7 +271,7 @@ export default function App() {
     }
 
     refreshSystem();
-    loadDiscover(0);
+    loadDiscover(0, 0);
     const timer = setInterval(refreshSystem, 15000);
     return () => {
       clearInterval(timer);
@@ -278,7 +279,7 @@ export default function App() {
     };
   }, [refreshSystem, loadDiscover, showToast]);
 
-  /** 登录用户变化时同步歌单与收藏库 */
+  /** 登录用户变化时同步歌单与收藏库，并立刻按新账号画像刷新发现页 */
   useEffect(() => {
     if (user) {
       refreshUserPlaylists();
@@ -287,7 +288,19 @@ export default function App() {
       setSelectedPlaylistId(null);
       refreshSystem();
     }
-  }, [user, refreshUserPlaylists, refreshSystem]);
+    setDiscoverBatch(0);
+    setDiscoverHeroBatch(0);
+    loadDiscover(0, 0);
+  }, [user, refreshUserPlaylists, refreshSystem, loadDiscover]);
+
+  /** 每次切回「发现」页时轻量对齐一次推荐（画像未变时后端 <1ms 命中缓存，画像一变自动焕新） */
+  useEffect(() => {
+    if (tab === 'discover') {
+      loadDiscover(discoverBatch, discoverHeroBatch);
+    }
+    // 仅在切回发现页时按当前批次静默校对画像，避免翻页重复触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   /** 点击页面空白处收起右上角账号菜单 */
   useEffect(() => {
@@ -464,11 +477,19 @@ export default function App() {
     }
   };
 
-  /** 发现页「换一批」轮换三组精选唱片墙 */
+  /** 发现页首排「为你推荐」换一换 */
+  const handleRefreshHero = () => {
+    const nextHero = discoverData ? (discoverHeroBatch + 1) % 6 : 0;
+    setDiscoverHeroBatch(nextHero);
+    loadDiscover(discoverBatch, nextHero);
+  };
+
+  /** 发现页「精选唱片」换一批（覆盖全部 8 批 48 张多流派精选唱片，不再只有 3 组） */
   const handleRefreshDiscover = () => {
-    const nextBatch = discoverData ? (discoverBatch + 1) % 3 : 0;
+    const total = discoverData?.total_batches || 8;
+    const nextBatch = discoverData ? (discoverBatch + 1) % total : 0;
     setDiscoverBatch(nextBatch);
-    loadDiscover(nextBatch);
+    loadDiscover(nextBatch, discoverHeroBatch);
   };
 
   /** 切歌并开始播放 */
@@ -1119,6 +1140,7 @@ export default function App() {
                 onPlayList={playTrackList}
                 onExploreTopic={(kw) => doSearch(kw)}
                 onOpenArtist={openArtistByName}
+                onRefreshHero={handleRefreshHero}
                 onRefreshBatch={handleRefreshDiscover}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
@@ -1463,7 +1485,7 @@ export default function App() {
                     onClick={() => {
                       setServerBaseUrl(serverInput);
                       refreshSystem();
-                      loadDiscover(discoverBatch);
+                      loadDiscover(discoverBatch, discoverHeroBatch);
                       showToast('已更新服务地址');
                     }}
                   >

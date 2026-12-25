@@ -2305,6 +2305,7 @@ name = "musicfree-core"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "futures",
  "musicfree-types",
  "reqwest 0.12.28",
@@ -2335,6 +2336,7 @@ dependencies = [
  "axum",
  "chrono",
  "dotenvy",
+ "futures",
  "hex",
  "http-body-util",
  "jsonwebtoken",

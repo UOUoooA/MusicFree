@@ -445,6 +445,73 @@ pub async fn delete_playlist(db: &Database, playlist_id: &str) -> AppResult<bool
     Ok(affected > 0)
 }
 
+/// 读取用户全部歌单（含「我喜欢」与所有自建歌单）中近期收藏的曲目摘要，供发现页用户画像引擎使用
+/// 返回项元组：(track_id, title, artists, is_favorite_playlist)
+pub async fn list_user_library_tracks(
+    db: &Database,
+    user_id: &str,
+    limit: i64,
+) -> AppResult<Vec<(String, String, String, bool)>> {
+    match db {
+        Database::Sqlite(pool) => {
+            let rows = sqlx::query(
+                r#"
+                SELECT t.id AS track_id, t.title, t.artists, p.is_favorite
+                FROM playlist_tracks pt
+                INNER JOIN playlists p ON pt.playlist_id = p.id
+                INNER JOIN tracks t ON pt.track_id = t.id
+                WHERE p.user_id = ?1
+                ORDER BY pt.added_at DESC
+                LIMIT ?2
+                "#,
+            )
+            .bind(user_id)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.get("track_id"),
+                        r.get("title"),
+                        r.get("artists"),
+                        r.get::<i64, _>("is_favorite") != 0,
+                    )
+                })
+                .collect())
+        }
+        Database::Postgres(pool) => {
+            let rows = sqlx::query(
+                r#"
+                SELECT t.id AS track_id, t.title, t.artists, p.is_favorite
+                FROM playlist_tracks pt
+                INNER JOIN playlists p ON pt.playlist_id = p.id
+                INNER JOIN tracks t ON pt.track_id = t.id
+                WHERE p.user_id = $1
+                ORDER BY pt.added_at DESC
+                LIMIT $2
+                "#,
+            )
+            .bind(user_id)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.get("track_id"),
+                        r.get("title"),
+                        r.get("artists"),
+                        r.get("is_favorite"),
+                    )
+                })
+                .collect())
+        }
+    }
+}
+
 // =============================================================================
 // 兼容旧版未登录游客收藏表的薄访问方法（保障现有前端在未登录时零破坏平滑运行）
 // =============================================================================

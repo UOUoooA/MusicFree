@@ -69,9 +69,13 @@ export interface DiscoverAlbumShelf {
   tracks: Track[];
 }
 
-/** 发现页三层画廊全量返回 */
+/** 发现页三层画廊全量返回（支持双区轮换与用户画像个性化推荐） */
 export interface DiscoverPayload {
   batch: number;
+  hero_batch?: number;
+  total_batches?: number;
+  personalized?: boolean;
+  profile_hint?: string | null;
   hero_cards: DiscoverHeroCard[];
   shelves: DiscoverAlbumShelf[];
   quick_picks: Track[];
@@ -455,8 +459,9 @@ export const api = {
   /** 后端健康检查与数据库/缓存驱动遥测 */
   health: () => request<HealthStatus>('/api/v1/health'),
 
-  /** 获取发现页三层真实高清唱片画廊（batch 支持 0/1/2 换一批轮换） */
-  discover: (batch = 0) => request<DiscoverPayload>(`/api/v1/music/discover?batch=${batch}`),
+  /** 获取发现页三层真实高清唱片画廊（已登录自动融合用户画像，支持双区独立换一批） */
+  discover: (batch = 0, heroBatch = 0) =>
+    request<DiscoverPayload>(`/api/v1/music/discover?batch=${batch}&hero_batch=${heroBatch}`),
 
   /** 四源异步并发搜索 */
   search: (q: string, sources: MusicSource[], signal?: AbortSignal) => {

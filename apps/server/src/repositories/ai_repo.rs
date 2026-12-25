@@ -349,3 +349,70 @@ pub async fn list_messages(
         }
     }
 }
+
+/// 拉取用户近期在 AI 推荐中探讨过的对话标题与已召回曲目歌手，用于打通 AI 兴趣与首页推荐画像
+/// 返回：(近期对话主题词列表, 近期 AI 推荐过的歌手名列表)
+pub async fn list_recent_ai_taste_signals(
+    db: &Database,
+    user_id: &str,
+    msg_limit: i64,
+) -> AppResult<(Vec<String>, Vec<String>)> {
+    let rows: Vec<(String, String)> = match db {
+        Database::Sqlite(pool) => sqlx::query(
+            r#"
+            SELECT c.title, m.content
+            FROM ai_messages m
+            INNER JOIN ai_conversations c ON m.conversation_id = c.id
+            WHERE c.user_id = ?1 AND m.role = 'assistant'
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(user_id)
+        .bind(msg_limit)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|r| (r.get("title"), r.get("content")))
+        .collect(),
+        Database::Postgres(pool) => sqlx::query(
+            r#"
+            SELECT c.title, m.content
+            FROM ai_messages m
+            INNER JOIN ai_conversations c ON m.conversation_id = c.id
+            WHERE c.user_id = $1 AND m.role = 'assistant'
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT $2
+            "#,
+        )
+        .bind(user_id)
+        .bind(msg_limit)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|r| (r.get("title"), r.get("content")))
+        .collect(),
+    };
+
+    let mut topic_hints = Vec::new();
+    let mut ai_artists = Vec::new();
+
+    for (title, raw) in rows {
+        if !title.trim().is_empty() {
+            topic_hints.push(title);
+        }
+        let (_, keywords, tracks) = decode_message_content("assistant", raw);
+        for kw in keywords {
+            if !kw.trim().is_empty() {
+                topic_hints.push(kw);
+            }
+        }
+        for track in tracks {
+            if !track.artists.trim().is_empty() {
+                ai_artists.push(track.artists);
+            }
+        }
+    }
+
+    Ok((topic_hints, ai_artists))
+}

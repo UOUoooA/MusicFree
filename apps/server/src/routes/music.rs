@@ -114,21 +114,28 @@ async fn get_album_detail(
     ))
 }
 
-/// 发现页查询参数：`?batch=0` 支持前端点击「换一批」轮换精选歌单墙
+/// 发现页查询参数：支持「为你推荐」(`hero_batch`) 与「精选唱片」(`batch`) 独立换一批
 #[derive(Debug, Deserialize)]
 struct DiscoverParams {
     batch: Option<u8>,
+    hero_batch: Option<u8>,
 }
 
-/// 获取首页三层真实唱片画廊（30 分钟 Redis/Moka 缓存，首屏毫秒级响应）
+/// 获取首页三层真实唱片画廊（已登录自动融合听歌画像个性化推荐，毫秒级画像指纹缓存）
 async fn discover_feed(
     State(state): State<AppState>,
     Extension(req_id): Extension<RequestId>,
+    OptionalAuthUser(user): OptionalAuthUser,
     Query(params): Query<DiscoverParams>,
 ) -> Json<ApiResponse<DiscoverPayload>> {
     let start = Instant::now();
-    let (payload, cache_hit) =
-        discover_service::get_discover_feed(&state, params.batch.unwrap_or(0)).await;
+    let (payload, cache_hit) = discover_service::get_discover_feed(
+        &state,
+        user.as_ref().map(|u| u.user_id.as_str()),
+        params.batch.unwrap_or(0),
+        params.hero_batch.unwrap_or(0),
+    )
+    .await;
     Json(
         ApiResponse::ok(payload, start.elapsed().as_millis() as u64, cache_hit)
             .with_request_id(req_id.0),

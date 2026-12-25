@@ -314,13 +314,13 @@ pub fn build_llm_messages(
 
     let system_prompt = format!(
         "你是 MusicFree 的专属 AI 音乐顾问，精通华语、粤语、欧美、日韩流行、说唱（Hip-Hop/Rap）、R&B、爵士、摇滚、电子、民谣与电影原声等全部流派。\n\
-请像一位有品味的懂音乐的朋友一样，用自然流畅、真诚具体的中文与用户对话（不要套话，也不要提任何技术实现细节）。{taste_section}\n\n\
-【内置曲库联动协议（重要）】\n\
-只要本轮回复中你向用户推荐了具体歌曲或歌手，请在回复正文的**最后单独起一行**附带检索指令，格式严格如下：\n\
-[[SEARCH: 歌手或歌名1 | 歌手或歌名2 | 歌手或歌名3 | 歌手或歌名4]]\n\
+请像一位有品味的懂音乐的朋友一样，用自然流畅、真诚具体的中文与用户对话（不要套话，也不要提任何技术实现细节；排版尽量清爽克制，用简短分段或列表介绍每首歌，不要堆砌多余符号）。{taste_section}\n\n\
+【内置曲库联动协议（每轮必守，极其重要）】\n\
+无论是第 1 轮对话还是后续多轮追问，只要你本轮回复中推荐或提到了具体歌曲或歌手，就**必须**在回复正文的**最后单独起一行**附带检索指令，否则客户端无法为用户展示可播放的歌曲卡片！格式严格如下：\n\
+[[SEARCH: 歌手 歌名1 | 歌手 歌名2 | 歌手 歌名3 | 歌手 歌名4]]\n\
 规则：\n\
-1. 尽量给出具体可搜到的「歌手 歌名」或准确艺人名（3~4 项，用竖线 | 分隔），客户端会自动为你拉取高清专辑封面与无损直链呈现给用户；\n\
-2. 如果用户只是单纯闲聊音乐知识且不需要推歌，可以不输出该标记；\n\
+1. 尽量给出具体准确的「歌手 歌名」（3~4 项，用竖线 | 分隔），客户端会自动为你匹配正版高清封面与无损直链；\n\
+2. 仅当用户纯闲聊音乐知识且你完全没有推荐任何歌曲时，才不输出该标记；\n\
 3. 严禁在正文中提及或解释 [[SEARCH:...]] 这个标记本身。"
     );
 
@@ -603,12 +603,169 @@ pub async fn call_llm_once(
 
     let mut filter = SearchTagFilter::new();
     let mut clean = filter.push(&full_text);
-    let (tail, keywords) = filter.finish();
+    let (tail, mut keywords) = filter.finish();
     clean.push_str(&tail);
-    Ok((clean.trim().to_string(), keywords))
+    let clean_trimmed = clean.trim().to_string();
+    if keywords.is_empty() {
+        keywords = extract_fallback_keywords(&clean_trimmed);
+    }
+    Ok((clean_trimmed, keywords))
 }
 
-/// 根据真实大模型输出的检索关键词，并发从核心引擎召回 6 首带高清封面的真实可播曲目
+/// 清理从 Markdown 列表或书名号中提取出来的候选检索词（去掉破折号、标点与多余空白）
+fn clean_extracted_keyword(raw: &str) -> String {
+    let replaced = raw
+        .replace(
+            ['—', '–', '－', '《', '》', '「', '」', '*', '`', '"', '\''],
+            " ",
+        )
+        .replace(" - ", " ");
+    let collapsed: Vec<&str> = replaced
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                ':' | '：' | '?' | '？' | '!' | '！' | '.' | '。' | ',' | '，'
+            )
+        })
+        .split_whitespace()
+        .collect();
+    collapsed.join(" ")
+}
+
+/// 兜底曲目关键词提取器：
+///   - 当大模型在多轮对话中列出了具体推荐歌单（例如 `- **Taylor Swift — Sweet Nothing**: ...`
+///     或出现多首 `《歌名》`），但偶发漏写了末尾 `[[SEARCH: ...]]` 时，自动从回复正文补全检索词；
+///   - 对纯闲聊（无列表推荐且不足 2 个书名号）保持静默，绝不误弹无关卡片。
+pub fn extract_fallback_keywords(reply_text: &str) -> Vec<String> {
+    let mut extracted: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    // 策略 1：识别列表行里的加粗歌名/歌手（如 `- **Taylor Swift — Sweet Nothing**: ...` 或 `1. **稻香**`）
+    for line in reply_text.lines() {
+        let trimmed = line.trim();
+        let is_list_item = trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("• ")
+            || trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && (trimmed.contains(". ") || trimmed.contains("、"));
+        if !is_list_item {
+            continue;
+        }
+        if let Some(start) = trimmed.find("**") {
+            let after_start = &trimmed[start + 2..];
+            if let Some(end) = after_start.find("**") {
+                let candidate = clean_extracted_keyword(&after_start[..end]);
+                let char_len = candidate.chars().count();
+                if (2..=48).contains(&char_len) && seen.insert(candidate.to_lowercase()) {
+                    extracted.push(candidate);
+                    if extracted.len() >= 4 {
+                        return extracted;
+                    }
+                }
+            }
+        }
+    }
+
+    if !extracted.is_empty() {
+        return extracted;
+    }
+
+    // 策略 2：若回复中集中推荐了 >= 2 首《书名号》曲目，提取前 4 首作为检索词
+    let mut guillemets: Vec<String> = Vec::new();
+    let mut rest = reply_text;
+    while let Some(s) = rest.find('《') {
+        let after = &rest[s + '《'.len_utf8()..];
+        let Some(e) = after.find('》') else {
+            break;
+        };
+        let candidate = clean_extracted_keyword(&after[..e]);
+        let char_len = candidate.chars().count();
+        if (2..=36).contains(&char_len) && seen.insert(candidate.to_lowercase()) {
+            guillemets.push(candidate);
+        }
+        rest = &after[e + '》'.len_utf8()..];
+    }
+
+    if guillemets.len() >= 2 {
+        guillemets.truncate(4);
+        return guillemets;
+    }
+
+    Vec::new()
+}
+
+/// 标准化歌曲主标题用于强去重（忽略大小写及括号内的 Live / Studio Sessions / Remix 后缀）
+fn normalize_track_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut depth = 0u32;
+    for ch in title.chars() {
+        match ch {
+            '(' | '（' | '[' | '【' => depth += 1,
+            ')' | '）' | ']' | '】' => depth = depth.saturating_sub(1),
+            _ if depth == 0
+                && (ch.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&ch)) =>
+            {
+                for lc in ch.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        title.trim().to_lowercase()
+    } else {
+        out
+    }
+}
+
+/// 针对单条 AI 推荐检索词对候选曲目打分（优先原唱正版 + 高清封面，压低山寨翻唱与伴奏）
+fn score_ai_track_match(track: &Track, query: &str) -> i32 {
+    let mut score = 0;
+    let q_low = query.trim().to_lowercase();
+    let title_low = track.title.to_lowercase();
+    let norm_title = normalize_track_title(&track.title);
+    let norm_query = normalize_track_title(query);
+    let artists_low = track.artists.to_lowercase();
+
+    if track
+        .cover_url
+        .as_deref()
+        .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"))
+    {
+        score += 25;
+    }
+
+    // 歌名匹配度
+    if !norm_title.is_empty() && norm_query.contains(&norm_title) {
+        score += 35;
+    }
+    // 歌手名精准匹配加权（有效剔除像 "Taylor Swifta" 这样的山寨高仿账号）
+    let artist_exact_in_query = artists_low
+        .split(&['/', '、', ','][..])
+        .map(str::trim)
+        .filter(|a| a.chars().count() >= 2)
+        .any(|a| q_low.contains(a));
+    if artist_exact_in_query {
+        score += 45;
+    } else if !artists_low.is_empty() && artists_low.contains(&q_low) {
+        score += 35;
+    }
+
+    // 若原曲名不含版本修饰（非 live/remix/studio session），给原版 studio 录制更高分
+    if !title_low.contains('(') && !title_low.contains('（') {
+        score += 10;
+    }
+    for noisy in ["翻唱", "伴奏", "cover", "dj版", "remix", "纯音乐版", "教学"] {
+        if title_low.contains(noisy) || track.album.to_lowercase().contains(noisy) {
+            score -= 40;
+        }
+    }
+
+    score
+}
+
+/// 根据真实大模型输出的检索关键词，并发从核心引擎召回 4~6 首互不重复的正版高清曲目
 pub async fn fetch_recommended_tracks(state: &AppState, keywords: &[String]) -> Vec<Track> {
     if keywords.is_empty() {
         return Vec::new();
@@ -616,46 +773,103 @@ pub async fn fetch_recommended_tracks(state: &AppState, keywords: &[String]) -> 
     let preferred_sources = [MusicSource::Netease, MusicSource::Qq];
     let mut join_set = JoinSet::new();
 
-    for kw in keywords.iter().take(4) {
+    for (order, kw) in keywords.iter().take(5).enumerate() {
         let engine = state.engine.clone();
         let query = kw.clone();
         join_set.spawn(async move {
-            let res = engine.search(&query, &preferred_sources, 4).await;
-            res.tracks
+            let res = engine.search(&query, &preferred_sources, 6).await;
+            (order, query, res.tracks)
         });
     }
 
-    let mut buckets: Vec<Vec<Track>> = Vec::new();
+    let mut ordered_buckets: Vec<(usize, Vec<Track>)> = Vec::new();
     while let Some(res) = join_set.join_next().await {
-        if let Ok(mut list) = res {
-            list.sort_by_key(|t| {
-                !t.cover_url
-                    .as_deref()
-                    .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"))
+        if let Ok((order, query, mut list)) = res {
+            list.sort_by(|a, b| {
+                score_ai_track_match(b, &query).cmp(&score_ai_track_match(a, &query))
             });
             if !list.is_empty() {
-                buckets.push(list);
+                ordered_buckets.push((order, list));
             }
         }
     }
+    // 保持与模型推荐列表一致的展示顺序，观感更对齐
+    ordered_buckets.sort_by_key(|(order, _)| *order);
 
     let mut picked: Vec<Track> = Vec::with_capacity(6);
     let mut seen_ids = HashSet::new();
-    let mut seen_titles = HashSet::new();
+    let mut seen_norm_titles = HashSet::new();
 
-    for round in 0..4 {
-        for bucket in &buckets {
-            if picked.len() >= 6 {
-                return picked;
-            }
-            if let Some(t) = bucket.get(round) {
-                let key = format!("{}|{}", t.title, t.artists);
-                if seen_ids.insert(t.id.clone()) && seen_titles.insert(key) {
-                    picked.push(t.clone());
+    // 第一轮：优先为每个推荐词各取 1 首最贴合的正版原唱
+    for (_, bucket) in &ordered_buckets {
+        if picked.len() >= 6 {
+            return picked;
+        }
+        if let Some(t) = bucket.iter().find(|t| {
+            let norm = normalize_track_title(&t.title);
+            !seen_ids.contains(&t.id) && !seen_norm_titles.contains(&norm)
+        }) {
+            seen_ids.insert(t.id.clone());
+            seen_norm_titles.insert(normalize_track_title(&t.title));
+            picked.push(t.clone());
+        }
+    }
+
+    // 第二轮：若词条数少于 4（例如仅推荐了 1~2 位歌手），继续从各桶补充不同歌名的代表作凑齐最多 6 首；
+    // 严格按标准化主标题去重，绝不会塞入同一首歌的翻唱版或重复 Live 版！
+    if picked.len() < 4 || ordered_buckets.len() <= 3 {
+        for round in 1..4 {
+            for (_, bucket) in &ordered_buckets {
+                if picked.len() >= 6 {
+                    return picked;
+                }
+                if let Some(t) = bucket.get(round) {
+                    let norm = normalize_track_title(&t.title);
+                    if seen_ids.insert(t.id.clone()) && seen_norm_titles.insert(norm) {
+                        picked.push(t.clone());
+                    }
                 }
             }
         }
     }
 
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_fallback_keywords, normalize_track_title};
+
+    #[test]
+    fn test_fallback_keywords_from_markdown_list() {
+        let reply = "\
+这几首很适合晚上放松听：\n\
+- **Taylor Swift — Sweet Nothing**: 钢琴轻轻铺着，很安稳。\n\
+- **Taylor Swift — invisible string**: 原声吉他清亮。\n\
+- **Taylor Swift — the lakes**: 弦乐带一点复古气息。\n\
+- **Taylor Swift — peace**: 编曲克制，适合独处。";
+        let kws = extract_fallback_keywords(reply);
+        assert_eq!(kws.len(), 4);
+        assert_eq!(kws[0], "Taylor Swift Sweet Nothing");
+        assert_eq!(kws[3], "Taylor Swift peace");
+    }
+
+    #[test]
+    fn test_fallback_keywords_silent_on_smalltalk() {
+        let reply = "布鲁斯音阶通常在自然小调基础上加入了降五音，因此自带一种慵懒微醺的张力。";
+        let kws = extract_fallback_keywords(reply);
+        assert!(kws.is_empty());
+    }
+
+    #[test]
+    fn test_normalize_track_title_strips_versions() {
+        assert_eq!(
+            normalize_track_title("invisible string"),
+            normalize_track_title("invisible string (the long pond studio sessions)")
+        );
+        assert_eq!(
+            normalize_track_title("稻香"),
+            normalize_track_title("稻香（Live）")
+        );
+    }
 }

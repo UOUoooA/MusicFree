@@ -283,13 +283,30 @@ pub struct DiscoverAlbumShelf {
     pub tracks: Vec<Track>,
 }
 
-/// 发现页全量聚合载荷（首排海报卡 + 中排唱片墙 + 下排高密度速听单曲）
+/// 发现页全量聚合载荷（首排海报卡 + 中排唱片墙 + 下排高密度速听单曲 + 个性化画像信息）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoverPayload {
+    /// 当前精选唱片墙批次索引
     pub batch: u8,
+    /// 当前首排「为你推荐」轮换批次索引
+    #[serde(default)]
+    pub hero_batch: u8,
+    /// 精选唱片墙总批次数（前端据此循环翻页，不再写死 3 组）
+    #[serde(default = "default_discover_batches")]
+    pub total_batches: u8,
+    /// 是否结合当前用户的听歌画像动态生成
+    #[serde(default)]
+    pub personalized: bool,
+    /// 面向用户的极简推荐依据提示（例如：结合你常听的 Taylor Swift、落日飞车）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_hint: Option<String>,
     pub hero_cards: Vec<DiscoverHeroCard>,
     pub shelves: Vec<DiscoverAlbumShelf>,
     pub quick_picks: Vec<Track>,
+}
+
+fn default_discover_batches() -> u8 {
+    8
 }
 
 /// AI 音乐顾问会话概览（映射 ai_conversations 表）

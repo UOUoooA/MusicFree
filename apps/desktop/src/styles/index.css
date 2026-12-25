@@ -747,11 +747,28 @@ body,
   gap: 12px;
 }
 
+.gallery-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .gallery-title {
   font-size: 20px;
   font-weight: 720;
   letter-spacing: -0.02em;
   color: var(--text);
+}
+
+.gallery-taste-hint {
+  font-size: 13px;
+  color: var(--text-3);
+  font-weight: 450;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gallery-refresh-btn {
@@ -2719,7 +2736,6 @@ body,
   font-size: 14.5px;
   line-height: 1.75;
   color: var(--text);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 .ai-bubble.user {
@@ -2728,10 +2744,109 @@ body,
   border-radius: 14px 4px 14px 14px;
   background: var(--surface-2);
   border: 1px solid var(--border-hi);
+  white-space: pre-wrap;
 }
 .ai-bubble.assistant {
   max-width: 100%;
   padding: 4px 0;
+}
+
+.ai-thinking {
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+/* AI 助手消息的纯净 Markdown 排版样式（彻底告别裸露 ** 与 - 符号） */
+.ai-md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: rgba(244, 244, 246, 0.9);
+}
+
+.ai-md-p {
+  margin: 0;
+  line-height: 1.78;
+}
+
+.ai-md-h {
+  margin: 4px 0 0;
+  font-weight: 680;
+  color: #ffffff;
+  letter-spacing: -0.015em;
+  line-height: 1.4;
+}
+.ai-md-h.h1 {
+  font-size: 18px;
+}
+.ai-md-h.h2 {
+  font-size: 16.5px;
+}
+.ai-md-h.h3,
+.ai-md-h.h4 {
+  font-size: 15px;
+}
+
+.ai-md-strong {
+  font-weight: 660;
+  color: #ffffff;
+}
+
+.ai-md-em {
+  font-style: italic;
+  color: rgba(244, 244, 246, 0.86);
+}
+
+.ai-md-code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hi);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f6;
+}
+
+.ai-md-ul,
+.ai-md-ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ai-md-ul li,
+.ai-md-ol li {
+  line-height: 1.72;
+  padding-left: 2px;
+}
+
+.ai-md-ul li::marker {
+  color: rgba(244, 244, 246, 0.42);
+}
+
+.ai-md-ol li::marker {
+  color: rgba(244, 244, 246, 0.52);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.ai-md-quote {
+  margin: 2px 0;
+  padding: 6px 14px;
+  border-left: 2px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-2);
+  line-height: 1.7;
+}
+
+.ai-md-hr {
+  border: none;
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
 }
 
 .ai-cursor {

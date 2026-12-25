@@ -20,6 +20,7 @@ interface DiscoverViewProps {
   onPlayList: (tracks: Track[], index: number) => void;
   onExploreTopic: (query: string) => void;
   onOpenArtist: (name: string) => void;
+  onRefreshHero: () => void;
   onRefreshBatch: () => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddMenu: (e: React.MouseEvent, track: Track) => void;
@@ -41,6 +42,7 @@ export function DiscoverView({
   onPlayList,
   onExploreTopic,
   onOpenArtist,
+  onRefreshHero,
   onRefreshBatch,
   onToggleFavorite,
   onOpenAddMenu,
@@ -95,10 +97,22 @@ export function DiscoverView({
 
   return (
     <div className="discover-gallery">
-      {/* ================= 第一层：5 列竖版高清封面海报卡 ================= */}
+      {/* ================= 第一层：5 列竖版高清封面海报卡（根据用户画像与时段动态生成） ================= */}
       <section className="gallery-section">
         <div className="gallery-head">
-          <h2 className="gallery-title">为你推荐</h2>
+          <div className="gallery-head-left">
+            <h2 className="gallery-title">为你推荐</h2>
+            {data.profile_hint && <span className="gallery-taste-hint">{data.profile_hint}</span>}
+          </div>
+          <button
+            className="gallery-refresh-btn"
+            onClick={onRefreshHero}
+            disabled={loading}
+            title="换一组推荐"
+          >
+            <RefreshCw size={13} className={loading ? 'spin' : ''} />
+            <span>换一换</span>
+          </button>
         </div>
 
         <div className="hero-poster-grid">

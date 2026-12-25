@@ -309,7 +309,7 @@ async fn ai_chat_stream(
         }
 
         // 冲刷过滤器尾部残余正文，并获取模型推荐的关键词
-        let (tail_text, keywords) = filter.finish();
+        let (tail_text, mut keywords) = filter.finish();
         if !tail_text.is_empty() {
             full_clean_text.push_str(&tail_text);
             let _ = tx
@@ -319,6 +319,11 @@ async fn ai_chat_stream(
                         .data(json!({ "text": tail_text }).to_string()),
                 )
                 .await;
+        }
+
+        // 双重保险：如果模型本轮列出了具体推荐曲目但漏写了 [[SEARCH:...]]，自动从正文精准补提
+        if keywords.is_empty() {
+            keywords = ai_service::extract_fallback_keywords(&full_clean_text);
         }
 
         // 若模型本轮给出了推荐歌曲指令，并发召回真实高清曲目列表
