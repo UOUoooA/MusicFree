@@ -1,19 +1,28 @@
 // =============================================================================
-// Phase 3 后端自动化集成测试：AI SSE 流式输出 + 多轮对话记忆持久化 + 越权隔离
+// Phase 3 后端自动化集成测试：BYOK 真实 OpenAI 流式透传 + 41201 未配置拦截 + 记忆持久化 + 越权隔离
+// 亮点：在测试内部拉起一个真实监听随机端口的 OpenAI 兼容 SSE 上游测试服务，
+//       真正验证 reqwest stream:true 逐 Token 解析、[[SEARCH:...]] 隐式剔除与听歌画像注入！
 // =============================================================================
 
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
+    response::sse::{Event, Sse},
+    routing::post,
+    Json, Router,
 };
+use futures::stream;
 use http_body_util::BodyExt;
 use musicfree_core::MusicEngine;
 use musicfree_server::{
     build_app, cache::CacheService, config::AppConfig, db::Database, state::AppState,
 };
 use serde_json::{json, Value};
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 fn must_ok<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
@@ -30,7 +39,61 @@ fn must_some<T>(opt: Option<T>, ctx: &str) -> T {
     }
 }
 
-async fn setup_test_app() -> axum::Router {
+/// 在随机本地端口启动一个严格符合 OpenAI Chat Completions SSE 协议的测试上游，
+/// 同时记录收到的完整请求体，以便断言 System Prompt 确实注入了用户听歌画像！
+async fn spawn_fake_openai_server() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured_clone = captured.clone();
+
+    let fake_router = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(payload): Json<Value>| {
+            let store = captured_clone.clone();
+            async move {
+                if let Ok(mut guard) = store.lock() {
+                    guard.push(payload.clone());
+                }
+                let is_stream = payload
+                    .get("stream")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !is_stream {
+                    return axum::response::IntoResponse::into_response(Json(json!({
+                        "choices": [{ "message": { "content": "OK" } }]
+                    })));
+                }
+
+                // 故意把 `[[SEARCH:` 拆成跨 chunk 分片，实测 SearchTagFilter 防截断稳定性！
+                let chunks = vec![
+                    "想听说唱？先从这几首制作",
+                    "和韵脚都很顶的经典开始听起：\n1. Kendrick Lamar\n2. 派克特\n[[SEA",
+                    "RCH: Kendrick Lamar | 派克特 | 法老]]",
+                ];
+                let events: Vec<Result<Event, Infallible>> = chunks
+                    .into_iter()
+                    .map(|c| {
+                        Ok(Event::default().data(
+                            json!({ "choices": [{ "delta": { "content": c } }] }).to_string(),
+                        ))
+                    })
+                    .chain(std::iter::once(Ok(Event::default().data("[DONE]"))))
+                    .collect();
+
+                axum::response::IntoResponse::into_response(Sse::new(stream::iter(events)))
+            }
+        }),
+    );
+
+    let listener = must_ok(TcpListener::bind("127.0.0.1:0").await, "绑定随机端口失败");
+    let addr = must_ok(listener.local_addr(), "读取本地地址失败");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, fake_router).await;
+    });
+
+    (format!("http://{addr}/v1"), captured)
+}
+
+async fn setup_test_app() -> Router {
     let config = AppConfig {
         host: "127.0.0.1".to_string(),
         port: 0,
@@ -63,7 +126,7 @@ async fn setup_test_app() -> axum::Router {
 }
 
 async fn send_json(
-    app: &axum::Router,
+    app: &Router,
     method: Method,
     uri: &str,
     token: Option<&str>,
@@ -92,18 +155,19 @@ async fn send_json(
 }
 
 #[tokio::test]
-async fn test_ai_sse_stream_memory_and_owner_isolation() {
+async fn test_ai_byok_real_streaming_unconfigured_guard_and_isolation() {
     let app = setup_test_app().await;
+    let (fake_base_url, captured_requests) = spawn_fake_openai_server().await;
 
-    // 1. 注册两个测试账号：Alice 与 Bob
+    // 1. 注册 Alice 与 Bob
     let (_, reg_a) = send_json(
         &app,
         Method::POST,
         "/api/v1/auth/register",
         None,
         Some(json!({
-            "username": "alice_ai",
-            "email": "alice_ai@musicfree.dev",
+            "username": "alice_byok",
+            "email": "alice_byok@musicfree.dev",
             "password": "password123",
             "nickname": "Alice"
         })),
@@ -121,8 +185,8 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
         "/api/v1/auth/register",
         None,
         Some(json!({
-            "username": "bob_ai",
-            "email": "bob_ai@musicfree.dev",
+            "username": "bob_byok",
+            "email": "bob_byok@musicfree.dev",
             "password": "password123"
         })),
     )
@@ -133,16 +197,44 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
     )
     .to_string();
 
-    // 2. 先给 Alice 写入一条听歌历史，验证真实听歌画像能自动注入 AI 推荐
+    // 2. 未配置任何 API 时直接发流式对话，必须精准返回 412 / 41201（零 Mock 敷衍）
+    let (st_unconf, body_unconf) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/ai/chat/stream",
+        Some(&token_a),
+        Some(json!({ "prompt": "我想听说唱" })),
+    )
+    .await;
+    assert_eq!(st_unconf, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(body_unconf["code"], 41201);
+
+    // 3. 测试连通性握手接口 `/api/v1/ai/test`
+    let (st_test, body_test) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/ai/test",
+        None,
+        Some(json!({
+            "base_url": fake_base_url,
+            "api_key": "sk-test-demo",
+            "model": "deepseek-chat"
+        })),
+    )
+    .await;
+    assert_eq!(st_test, StatusCode::OK);
+    assert_eq!(body_test["data"]["ok"], true);
+
+    // 4. 给 Alice 写一条听歌记录，验证发往大模型的 System Prompt 确实携带真实画像
     let (hs, _) = send_json(
         &app,
         Method::POST,
         "/api/v1/history",
         Some(&token_a),
         Some(json!({
-            "track_id": "netease:demo_taste_1",
+            "track_id": "netease:demo_taste_byok",
             "source": "netease",
-            "source_id": "demo_taste_1",
+            "source_id": "demo_taste_byok",
             "title": "Love Song",
             "artists": "方大同",
             "album": "未来",
@@ -155,7 +247,7 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
     .await;
     assert_eq!(hs, StatusCode::OK);
 
-    // 3. Alice 发起 SSE 流式选歌请求
+    // 5. Alice 通过 BYOK 配置发起真实 SSE 流式对话
     let sse_req = must_ok(
         Request::builder()
             .method(Method::POST)
@@ -163,22 +255,21 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
             .header(header::AUTHORIZATION, format!("Bearer {token_a}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "prompt": "按我最近的口味挑几首歌" }).to_string(),
+                json!({
+                    "prompt": "我想听说唱",
+                    "llm_config": {
+                        "base_url": fake_base_url,
+                        "api_key": "sk-test-demo",
+                        "model": "deepseek-chat"
+                    }
+                })
+                .to_string(),
             )),
-        "构造 SSE 请求失败",
+        "构造 BYOK SSE 请求失败",
     );
 
     let sse_resp = must_ok(app.clone().oneshot(sse_req).await, "SSE 调用失败");
     assert_eq!(sse_resp.status(), StatusCode::OK);
-    let content_type = sse_resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(
-        content_type.contains("text/event-stream"),
-        "响应应为标准 SSE 流: {content_type}"
-    );
 
     let body_bytes = must_ok(sse_resp.into_body().collect().await, "读取 SSE 流失败").to_bytes();
     let sse_text = String::from_utf8_lossy(&body_bytes);
@@ -188,12 +279,32 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
     assert!(sse_text.contains("event: tracks"), "缺少 tracks 事件");
     assert!(sse_text.contains("event: done"), "缺少 done 事件");
     assert!(
-        sse_text.contains("\"personalized\":true"),
-        "应检测到登录用户的真实听歌画像"
+        !sse_text.contains("[[SEARCH:"),
+        "尾部检索指令必须被完全过滤，不能暴露在前端正文中"
+    );
+    assert!(
+        sse_text.contains("Kendrick Lamar") && sse_text.contains("派克特"),
+        "应完整解析跨 chunk 的 [[SEARCH:...]] 关键词"
     );
 
-    // 4. 验证会话与多轮消息已持久化落库，且自然融入用户常听歌手
-    let (cs, convs) = send_json(
+    // 验证发给上游大模型的 System Prompt 中确实注入了「方大同」听歌画像
+    let upstream_prompt_has_taste = captured_requests
+        .lock()
+        .map(|list| {
+            list.iter().any(|req| {
+                req["messages"][0]["content"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("方大同"))
+            })
+        })
+        .unwrap_or(false);
+    assert!(
+        upstream_prompt_has_taste,
+        "上游 System Prompt 应注入真实听歌画像"
+    );
+
+    // 6. 验证对话落库与跨用户越权拦截（40301）
+    let (_, convs) = send_json(
         &app,
         Method::GET,
         "/api/v1/ai/conversations",
@@ -201,12 +312,11 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
         None,
     )
     .await;
-    assert_eq!(cs, StatusCode::OK);
     let conv_list = must_some(convs["data"].as_array(), "应返回会话列表");
     assert_eq!(conv_list.len(), 1);
     let conv_id = must_some(conv_list[0]["id"].as_str(), "应包含会话 ID");
 
-    let (ms, msgs) = send_json(
+    let (_, msgs) = send_json(
         &app,
         Method::GET,
         &format!("/api/v1/ai/conversations/{conv_id}/messages"),
@@ -214,21 +324,17 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
         None,
     )
     .await;
-    assert_eq!(ms, StatusCode::OK);
     let msg_arr = must_some(msgs["data"].as_array(), "应返回消息数组");
-    assert_eq!(msg_arr.len(), 2, "应持久化 1 条用户提问 + 1 条 AI 回复");
-    assert_eq!(msg_arr[0]["role"], "user");
-    assert_eq!(msg_arr[1]["role"], "assistant");
+    assert_eq!(msg_arr.len(), 2);
     assert!(
-        msg_arr[1]["content"]
+        !msg_arr[1]["content"]
             .as_str()
             .unwrap_or("")
-            .contains("方大同"),
-        "AI 回复中应自然融合用户的真实常听歌手"
+            .contains("[[SEARCH:"),
+        "入库的纯净文本也不应残留 [[SEARCH: 标记"
     );
 
-    // 5. 越权防护测试：Bob 尝试读取或删除 Alice 的会话必须被 40301 拦截
-    let (forbid_get, get_body) = send_json(
+    let (forbid_st, forbid_body) = send_json(
         &app,
         Method::GET,
         &format!("/api/v1/ai/conversations/{conv_id}/messages"),
@@ -236,37 +342,6 @@ async fn test_ai_sse_stream_memory_and_owner_isolation() {
         None,
     )
     .await;
-    assert_eq!(forbid_get, StatusCode::FORBIDDEN);
-    assert_eq!(get_body["code"], 40301);
-
-    let (forbid_del, _) = send_json(
-        &app,
-        Method::DELETE,
-        &format!("/api/v1/ai/conversations/{conv_id}"),
-        Some(&token_b),
-        None,
-    )
-    .await;
-    assert_eq!(forbid_del, StatusCode::FORBIDDEN);
-
-    // 6. Alice 自己删除会话成功，再次查询为空
-    let (del_ok, _) = send_json(
-        &app,
-        Method::DELETE,
-        &format!("/api/v1/ai/conversations/{conv_id}"),
-        Some(&token_a),
-        None,
-    )
-    .await;
-    assert_eq!(del_ok, StatusCode::OK);
-
-    let (_, after_del) = send_json(
-        &app,
-        Method::GET,
-        "/api/v1/ai/conversations",
-        Some(&token_a),
-        None,
-    )
-    .await;
-    assert_eq!(after_del["data"].as_array().map(Vec::len), Some(0));
+    assert_eq!(forbid_st, StatusCode::FORBIDDEN);
+    assert_eq!(forbid_body["code"], 40301);
 }

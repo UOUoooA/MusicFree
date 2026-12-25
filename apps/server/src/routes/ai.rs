@@ -1,15 +1,17 @@
 // =============================================================================
-// AI 音乐顾问路由模块（/api/v1/ai）
-// 提供 Phase 3 全栈 AI 工程化能力：
-//   - POST   /api/v1/ai/recommend                轻量一次性推荐（兼容 Phase 2 接口）
-//   - POST   /api/v1/ai/chat/stream              SSE 真流式多轮对话 + 听歌画像注入 + 真实曲目召回
+// AI 音乐顾问路由模块（/api/v1/ai · 真实大模型 BYOK 流式透传版）
+// 路由清单：
+//   - GET    /api/v1/ai/status                   查询服务端是否预置默认大模型
+//   - POST   /api/v1/ai/test                     真实握手测试用户的 API 地址、Key 与模型名
+//   - POST   /api/v1/ai/recommend                一次性调用真实模型推荐（未配置返回 41201）
+//   - POST   /api/v1/ai/chat/stream              真 SSE 逐 Token 流式对话 + 听歌画像 + 真曲目召回
 //   - GET    /api/v1/ai/conversations            查询当前用户历史对话列表
 //   - GET    /api/v1/ai/conversations/{id}/messages 拉取会话内多轮消息与推荐曲目
 //   - DELETE /api/v1/ai/conversations/{id}       删除指定对话（含防越权校验）
 // =============================================================================
 
 use std::convert::Infallible;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use axum::{
     extract::{Extension, Path, State},
@@ -18,21 +20,23 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use futures::stream::{self, Stream};
+use futures::stream::{self, Stream, StreamExt};
 use musicfree_types::{AiChatMessage, AiConversationSummary, ApiResponse};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::{AuthUser, OptionalAuthUser};
 use crate::middleware::rate_limit::check_ai_daily_quota;
 use crate::middleware::request_id::RequestId;
-use crate::services::ai_service;
+use crate::services::ai_service::{self, ClientLlmConfig, SearchTagFilter};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/status", get(ai_status))
+        .route("/test", post(ai_test_connection))
         .route("/recommend", post(ai_recommend))
         .route("/chat/stream", post(ai_chat_stream))
         .route("/conversations", get(list_conversations))
@@ -40,9 +44,24 @@ pub fn router() -> Router<AppState> {
         .route("/conversations/{id}", delete(delete_conversation))
 }
 
+#[derive(Debug, Serialize)]
+struct AiStatusResp {
+    server_configured: bool,
+    default_model: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct AiTestResp {
+    ok: bool,
+    model: String,
+    latency_ms: u64,
+    reply_preview: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct RecommendReq {
     prompt: String,
+    llm_config: Option<ClientLlmConfig>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,9 +75,52 @@ struct RecommendResp {
 struct ChatStreamReq {
     prompt: String,
     conversation_id: Option<String>,
+    /// 用户自备大模型凭据（BYOK），仅本次请求内存透传，绝不写库或写日志
+    llm_config: Option<ClientLlmConfig>,
 }
 
-/// POST /api/v1/ai/recommend（向后兼容旧调用，复用 ai_service 能力且零开发味文案）
+/// GET /api/v1/ai/status：告知前端服务端是否已预置默认模型（不含敏感 Key）
+async fn ai_status(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+) -> Json<ApiResponse<AiStatusResp>> {
+    let (server_configured, default_model) = ai_service::server_llm_status(&state);
+    Json(
+        ApiResponse::ok(
+            AiStatusResp {
+                server_configured,
+                default_model,
+            },
+            0,
+            false,
+        )
+        .with_request_id(req_id.0),
+    )
+}
+
+/// POST /api/v1/ai/test：真实测试用户填写的模型接口连通性
+async fn ai_test_connection(
+    Extension(req_id): Extension<RequestId>,
+    Json(cfg): Json<ClientLlmConfig>,
+) -> AppResult<Json<ApiResponse<AiTestResp>>> {
+    let model = cfg.model.trim().to_string();
+    let (latency_ms, reply_preview) = ai_service::test_llm_connection(&cfg).await?;
+    Ok(Json(
+        ApiResponse::ok(
+            AiTestResp {
+                ok: true,
+                model,
+                latency_ms,
+                reply_preview,
+            },
+            latency_ms,
+            false,
+        )
+        .with_request_id(req_id.0),
+    ))
+}
+
+/// POST /api/v1/ai/recommend：真实大模型一次性推荐（未配置则返回 41201）
 async fn ai_recommend(
     State(state): State<AppState>,
     Extension(req_id): Extension<RequestId>,
@@ -76,17 +138,18 @@ async fn ai_recommend(
 
     check_ai_daily_quota(&state, &headers, user.as_ref().map(|u| u.user_id.as_str())).await?;
 
+    let llm = ai_service::resolve_llm_config(&state, req.llm_config.as_ref())?;
     let taste =
         ai_service::load_user_taste_profile(&state, user.as_ref().map(|u| u.user_id.as_str()))
             .await;
-    let outcome = ai_service::run_curation(&state, prompt, &taste, &[]).await;
+    let (summary, keywords) = ai_service::call_llm_once(&llm, prompt, &taste).await?;
 
     Ok(Json(
         ApiResponse::ok(
             RecommendResp {
-                mode: outcome.mode,
-                summary: outcome.summary,
-                keywords: outcome.keywords,
+                mode: "llm".to_string(),
+                summary,
+                keywords,
             },
             start.elapsed().as_millis() as u64,
             false,
@@ -96,10 +159,14 @@ async fn ai_recommend(
 }
 
 /// POST /api/v1/ai/chat/stream
-/// 真 SSE 流式推送：
-///   1. 先完成配额检查、听歌画像加载、会话建档与用户消息落库；
-///   2. 后台并发同时执行「流式乐评推送」与「真实曲库高清歌曲召回」；
-///   3. 依次推送 `meta` -> 多个 `delta` -> `tracks` -> `done` 四阶段标准 SSE 事件。
+/// 真·上游大模型逐 Token 流式透传架构：
+///   1. 严格校验每日配额与真实大模型配置（未配置直接返回 HTTP 412 / 业务码 41201）；
+///   2. 同步向真实大模型发起 `stream: true` 建连，若 Key 错误 / 余额不足 / 模型不存在，
+///      在建立 SSE 流之前直接返回精确的 HTTP 502 / 业务码 50201 错误文案；
+///   3. 建连成功后，后台实时消费上游 `bytes_stream()`，经过 `SearchTagFilter` 零延迟
+///      向前端透传每一个真实 Token（`event: delta`）；
+///   4. 流结束后自动提取 `[[SEARCH: ...]]` 关键词并发召回 6 首真实高清歌曲（`event: tracks`）
+///      并落库持久化到 `ai_messages`（`event: done`）。
 async fn ai_chat_stream(
     State(state): State<AppState>,
     OptionalAuthUser(user): OptionalAuthUser,
@@ -107,35 +174,76 @@ async fn ai_chat_stream(
     Json(req): Json<ChatStreamReq>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let prompt = req.prompt.trim().to_string();
-    if prompt.is_empty() || prompt.chars().count() > 400 {
+    if prompt.is_empty() || prompt.chars().count() > 600 {
         return Err(AppError::BadRequest(
-            "请输入 1~400 字以内的听歌心情或描述".to_string(),
+            "请输入 1~600 字以内的对话内容".to_string(),
         ));
     }
 
     let uid_opt = user.as_ref().map(|u| u.user_id.clone());
     check_ai_daily_quota(&state, &headers, uid_opt.as_deref()).await?;
 
-    // 1. 先同步准备/校验会话并落库本轮用户提问，确保越权或不存在立即以标准 JSON 错误返回
-    let (conv_id_opt, conv_title, history) = ai_service::prepare_user_turn(
+    // 1. 解析真实大模型凭据（彻底告别 Mock，未配置直接 41201 引导前往设置）
+    let llm = ai_service::resolve_llm_config(&state, req.llm_config.as_ref())?;
+
+    // 2. 先校验会话归属权、加载历史多轮上下文与真实听歌画像（先于落库，避免上游失败留脏消息）
+    let taste = ai_service::load_user_taste_profile(&state, uid_opt.as_deref()).await;
+    let existing_history = match (uid_opt.as_deref(), req.conversation_id.as_deref()) {
+        (Some(uid), Some(cid)) if !cid.trim().is_empty() => {
+            ai_service::get_conversation_messages(&state, uid, cid).await?
+        }
+        _ => Vec::new(),
+    };
+
+    // 3. 同步向真实大模型发起 `stream: true` 请求，确保认证/余额/模型错误能即时透出
+    let endpoint = ai_service::build_chat_completions_url(&llm.base_url);
+    let llm_client = ai_service::build_llm_http_client();
+    let messages = ai_service::build_llm_messages(&prompt, &taste, &existing_history);
+
+    let mut upstream_req = llm_client.post(&endpoint).json(&json!({
+        "model": llm.model,
+        "stream": true,
+        "temperature": 0.75,
+        "messages": messages,
+    }));
+    if !llm.api_key.is_empty() {
+        upstream_req = upstream_req.bearer_auth(&llm.api_key);
+    }
+
+    let upstream_resp = upstream_req
+        .send()
+        .await
+        .map_err(|e| AppError::Upstream(format!("无法连接到模型接口，请检查网络或配置：{e}")))?;
+
+    let status_code = upstream_resp.status().as_u16();
+    if !(200..300).contains(&status_code) {
+        let err_body = upstream_resp.text().await.unwrap_or_default();
+        return Err(AppError::Upstream(ai_service::format_upstream_llm_error(
+            status_code,
+            &err_body,
+        )));
+    }
+
+    // 4. 上游建连成功后再正式创建/复用会话并落库本轮用户提问
+    let (conv_id_opt, conv_title, _) = ai_service::prepare_user_turn(
         &state,
         uid_opt.as_deref(),
         req.conversation_id.as_deref(),
         &prompt,
+        &llm.model,
     )
     .await?;
 
     let (tx, rx) = mpsc::channel::<Event>(64);
     let state_bg = state.clone();
+    let model_name = llm.model.clone();
 
-    // 2. 启动后台异步流式生成与真实曲目召回任务
+    // 5. 后台异步实时透传上游每一个真实 Token，并提取尾部曲目检索标签
     tokio::spawn(async move {
-        let taste = ai_service::load_user_taste_profile(&state_bg, uid_opt.as_deref()).await;
-
-        // 推送元信息事件（包含会话 ID、标题以及是否融合了真实听歌画像）
         let meta_json = json!({
             "conversation_id": conv_id_opt,
             "title": conv_title,
+            "model": model_name,
             "personalized": taste.is_personalized(),
         });
         if tx
@@ -146,63 +254,120 @@ async fn ai_chat_stream(
             return;
         }
 
-        // 执行策展推理
-        let outcome = ai_service::run_curation(&state_bg, &prompt, &taste, &history).await;
+        let mut filter = SearchTagFilter::new();
+        let mut full_clean_text = String::new();
+        let mut byte_stream = upstream_resp.bytes_stream();
+        let mut line_buf = String::new();
 
-        // 与文字流式吐字并行发起真实曲库并发召回，让用户在读完推荐语的瞬间秒见高清曲目列表！
-        let state_for_tracks = state_bg.clone();
-        let keywords_for_tracks = outcome.keywords.clone();
-        let tracks_handle = tokio::spawn(async move {
-            ai_service::fetch_recommended_tracks(&state_for_tracks, &keywords_for_tracks).await
-        });
+        while let Some(chunk_res) = byte_stream.next().await {
+            let Ok(bytes) = chunk_res else {
+                let _ = tx
+                    .send(
+                        Event::default()
+                            .event("error")
+                            .data(json!({ "message": "模型流式传输中途断开" }).to_string()),
+                    )
+                    .await;
+                break;
+            };
 
-        // 按自然语义块（每次 3~5 个字符）流式推送 delta 事件
-        let chars: Vec<char> = outcome.summary.chars().collect();
-        let mut idx = 0;
-        while idx < chars.len() {
-            let end = (idx + 4).min(chars.len());
-            let chunk: String = chars[idx..end].iter().collect();
-            idx = end;
-            let delta_json = json!({ "text": chunk });
+            let piece = String::from_utf8_lossy(&bytes);
+            line_buf.push_str(&piece);
+
+            while let Some(nl_pos) = line_buf.find('\n') {
+                let line = line_buf[..nl_pos].trim().to_string();
+                line_buf = line_buf[nl_pos + 1..].to_string();
+
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+
+                if let Ok(val) = serde_json::from_str::<Value>(data) {
+                    if let Some(delta_text) = val
+                        .pointer("/choices/0/delta/content")
+                        .and_then(|v| v.as_str())
+                    {
+                        let safe = filter.push(delta_text);
+                        if !safe.is_empty() {
+                            full_clean_text.push_str(&safe);
+                            let delta_json = json!({ "text": safe });
+                            if tx
+                                .send(Event::default().event("delta").data(delta_json.to_string()))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 冲刷过滤器尾部残余正文，并获取模型推荐的关键词
+        let (tail_text, keywords) = filter.finish();
+        if !tail_text.is_empty() {
+            full_clean_text.push_str(&tail_text);
+            let _ = tx
+                .send(
+                    Event::default()
+                        .event("delta")
+                        .data(json!({ "text": tail_text }).to_string()),
+                )
+                .await;
+        }
+
+        // 若模型本轮给出了推荐歌曲指令，并发召回真实高清曲目列表
+        let tracks = if !keywords.is_empty() {
+            let _ = tx
+                .send(
+                    Event::default()
+                        .event("status")
+                        .data(json!({ "phase": "fetching_tracks" }).to_string()),
+                )
+                .await;
+            ai_service::fetch_recommended_tracks(&state_bg, &keywords).await
+        } else {
+            Vec::new()
+        };
+
+        if !keywords.is_empty() || !tracks.is_empty() {
+            let tracks_json = json!({
+                "keywords": keywords,
+                "tracks": tracks,
+            });
             if tx
-                .send(Event::default().event("delta").data(delta_json.to_string()))
+                .send(
+                    Event::default()
+                        .event("tracks")
+                        .data(tracks_json.to_string()),
+                )
                 .await
                 .is_err()
             {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
-        // 等待并行召回的真实高清曲目列表完成并推送 tracks 事件
-        let tracks = tracks_handle.await.unwrap_or_default();
-        let tracks_json = json!({
-            "keywords": outcome.keywords,
-            "tracks": tracks,
-        });
-        if tx
-            .send(
-                Event::default()
-                    .event("tracks")
-                    .data(tracks_json.to_string()),
-            )
-            .await
-            .is_err()
-        {
-            return;
-        }
-
-        // 已登录用户将本轮完整 AI 回复与曲目快照落库
+        // 持久化完整回复与召回曲目到 ai_messages
         let saved_msg_id = if let Some(cid) = conv_id_opt.as_deref() {
-            ai_service::save_assistant_turn(
-                &state_bg,
-                cid,
-                &outcome.summary,
-                &outcome.keywords,
-                &tracks,
-            )
-            .await
-            .ok()
+            if !full_clean_text.trim().is_empty() {
+                ai_service::save_assistant_turn(
+                    &state_bg,
+                    cid,
+                    &full_clean_text,
+                    &keywords,
+                    &tracks,
+                )
+                .await
+                .ok()
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -210,14 +375,13 @@ async fn ai_chat_stream(
         let done_json = json!({
             "conversation_id": conv_id_opt,
             "message_id": saved_msg_id,
-            "model": outcome.model_name,
+            "model": model_name,
         });
         let _ = tx
             .send(Event::default().event("done").data(done_json.to_string()))
             .await;
     });
 
-    // 3. 将 mpsc Receiver 转为 Axum Sse 标准事件流
     let event_stream = stream::unfold(rx, |mut receiver| async move {
         receiver
             .recv()

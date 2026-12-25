@@ -226,7 +226,7 @@ async fn test_auth_and_ai_rate_limiting() {
     assert_eq!(body["code"], 42901);
     assert!(retry_after.is_some());
 
-    // 3. AI 每日配额测试：前 2 次成功，第 3 次被 42901 拦截，但换一个 IP 依然可用
+    // 3. AI 每日配额测试：前 2 次放行至业务校验（未配 API 返回 41201），第 3 次被 42901 限流拦截，换 IP 依然放行
     for _ in 0..2 {
         let (st, _, body) = send(
             &app,
@@ -237,8 +237,8 @@ async fn test_auth_and_ai_rate_limiting() {
             Some(json!({ "prompt": "深夜写代码" })),
         )
         .await;
-        assert_eq!(st, StatusCode::OK);
-        assert_eq!(body["code"], 0);
+        assert_eq!(st, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(body["code"], 41201);
     }
 
     let (st, retry_after, body) = send(
@@ -254,8 +254,8 @@ async fn test_auth_and_ai_rate_limiting() {
     assert_eq!(body["code"], 42901);
     assert!(retry_after.is_some());
 
-    // 另一独立 IP 不受影响
-    let (st, _, _) = send(
+    // 另一独立 IP 不受影响（不被 429 拦截）
+    let (st, _, body) = send(
         &app,
         Method::POST,
         "/api/v1/ai/recommend",
@@ -264,5 +264,6 @@ async fn test_auth_and_ai_rate_limiting() {
         Some(json!({ "prompt": "雨天放松" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(body["code"], 41201);
 }

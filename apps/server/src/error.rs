@@ -44,6 +44,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
+    /// 41201：前置条件未满足（例如未配置 AI 模型 API Key）
+    #[error("{0}")]
+    PreconditionFailed(String),
+
     /// 42901：触发 Redis/内存滑动窗口限流或 AI 每日配额耗尽（携带建议重试等待秒数）
     #[error("{message}")]
     TooManyRequests {
@@ -70,6 +74,7 @@ impl AppError {
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, 40301, msg.clone()),
             Self::NotFound(msg) => (StatusCode::NOT_FOUND, 40401, msg.clone()),
             Self::Conflict(msg) => (StatusCode::CONFLICT, 40901, msg.clone()),
+            Self::PreconditionFailed(msg) => (StatusCode::PRECONDITION_FAILED, 41201, msg.clone()),
             Self::TooManyRequests { message, .. } => {
                 (StatusCode::TOO_MANY_REQUESTS, 42901, message.clone())
             }

@@ -220,11 +220,34 @@ export interface AiChatMessage {
   created_at: string;
 }
 
+/** 透传给后端的 BYOK 模型连接参数（仅内存透传） */
+export interface ClientLlmPayload {
+  base_url: string;
+  api_key: string;
+  model: string;
+}
+
+/** 服务端默认模型状态 */
+export interface AiServerStatus {
+  server_configured: boolean;
+  default_model?: string | null;
+}
+
+/** 模型连通性测试结果 */
+export interface AiTestResult {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  reply_preview: string;
+}
+
 /** SSE 流式对话回调钩子 */
 export interface AiStreamCallbacks {
-  onMeta?: (meta: { conversation_id: string | null; title: string; personalized: boolean }) => void;
+  onMeta?: (meta: { conversation_id: string | null; title: string; model?: string; personalized: boolean }) => void;
   onDelta?: (text: string) => void;
+  onStatus?: (status: { phase: string }) => void;
   onTracks?: (payload: { keywords: string[]; tracks: Track[] }) => void;
+  onError?: (err: { message: string }) => void;
   onDone?: (payload: { conversation_id: string | null; message_id: number | null; model: string }) => void;
 }
 
@@ -429,8 +452,16 @@ export const api = {
       body: JSON.stringify({ prompt }),
     }),
 
-  /** Phase 3：AI 多轮记忆与真 SSE 流式音乐顾问 */
+  /** Phase 3：AI 多轮记忆与真 SSE 流式音乐顾问（支持 BYOK） */
   ai: {
+    status: () => request<AiServerStatus>('/api/v1/ai/status'),
+
+    testConnection: (cfg: ClientLlmPayload) =>
+      request<AiTestResult>('/api/v1/ai/test', {
+        method: 'POST',
+        body: JSON.stringify(cfg),
+      }),
+
     listConversations: () => request<AiConversationSummary[]>('/api/v1/ai/conversations'),
 
     getMessages: (conversationId: string) =>
@@ -442,10 +473,11 @@ export const api = {
       }),
 
     /**
-     * 通过 fetch + ReadableStream 消费标准 SSE 事件流（支持 Bearer Token、40101 自动静默续期与中断取消）
+     * 通过 fetch + ReadableStream 消费真实上游大模型 SSE 事件流
+     * （支持 BYOK 透传、40101 自动静默续期、41201 未配置识别与中断取消）
      */
     chatStream: async (
-      params: { prompt: string; conversation_id?: string | null },
+      params: { prompt: string; conversation_id?: string | null; llm_config?: ClientLlmPayload | null },
       callbacks: AiStreamCallbacks,
       signal?: AbortSignal,
       allowRetry = true,
@@ -464,6 +496,7 @@ export const api = {
         body: JSON.stringify({
           prompt: params.prompt,
           conversation_id: params.conversation_id || undefined,
+          llm_config: params.llm_config || undefined,
         }),
         signal,
       });
@@ -513,7 +546,9 @@ export const api = {
           const parsed = JSON.parse(dataStr);
           if (eventName === 'meta') callbacks.onMeta?.(parsed);
           else if (eventName === 'delta' && typeof parsed.text === 'string') callbacks.onDelta?.(parsed.text);
+          else if (eventName === 'status') callbacks.onStatus?.(parsed);
           else if (eventName === 'tracks') callbacks.onTracks?.(parsed);
+          else if (eventName === 'error') callbacks.onError?.(parsed);
           else if (eventName === 'done') callbacks.onDone?.(parsed);
         } catch {
           /* 忽略无法解析的心跳或残块 */

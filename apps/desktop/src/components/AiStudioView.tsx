@@ -1,11 +1,10 @@
 /**
  * =============================================================================
- * Phase 3：全满屏双栏 AI 音乐顾问工作室（AiStudioView）
- * 核心体验与工程能力：
- *   1. 左侧多轮历史对话栏：自动同步数据库 `ai_conversations`，支持新建、切换与删除；
- *   2. 右侧沉浸选歌舞台：空态呈现 2×3 场景灵感卡片，零空洞；对话态支持真 SSE 流式打字机回复；
- *   3. 对话内嵌可播高清曲目墙：每轮回复直接附带后端召回的真实高清歌曲，支持单曲点播、
- *      「播放全部」以及「存为新歌单」一键落地至个人歌单库！
+ * Phase 3：真实大模型 BYOK 双栏 AI 音乐顾问工作室（AiStudioView）
+ * 核心原则：
+ *   - 彻底告别假装聪明的规则 Mock！未配置模型时清晰提示并一键引导前往配置；
+ *   - 支持用户配置任意 OpenAI 兼容模型（DeepSeek / OpenAI / 通义千问 / Kimi / Ollama 等）；
+ *   - 真实上游逐 Token SSE 流式渲染 + 多轮记忆落库 + 听歌画像注入 + 一键存歌单。
  * =============================================================================
  */
 
@@ -17,12 +16,14 @@ import {
   FolderPlus,
   Heart,
   Headphones,
+  KeyRound,
   Loader2,
   MessageSquare,
   Moon,
   Play,
   Plus,
   Send,
+  Settings2,
   Sparkles,
   Square,
   Sun,
@@ -34,9 +35,17 @@ import {
   ApiError,
   type AiChatMessage,
   type AiConversationSummary,
+  type AiServerStatus,
   type Track,
   type UserProfile,
 } from '../lib/api';
+import {
+  getProviderDisplayName,
+  isUserAiConfigReady,
+  loadUserAiConfig,
+  type UserAiConfig,
+} from '../lib/aiConfig';
+import { AiConfigModal } from './AiConfigModal';
 
 interface AiStudioViewProps {
   user: UserProfile | null;
@@ -52,13 +61,19 @@ interface AiStudioViewProps {
   onNotify: (msg: string) => void;
 }
 
-/** 欢迎态 6 张场景灵感卡（覆盖最真实的听歌需求，视觉饱满） */
+/** 欢迎态 6 张场景灵感卡 */
 const INSPIRATION_CARDS = [
   {
     icon: Sparkles,
     title: '按我的听歌口味推荐',
     desc: '结合我最近的播放记录与红心偏好',
-    prompt: '根据我最近的听歌口味和常听风格，挑几首耐听的歌',
+    prompt: '根据我最近的听歌口味和常听风格，挑几首耐听的歌，并说说推荐理由',
+  },
+  {
+    icon: Headphones,
+    title: '我想听说唱',
+    desc: '中文说唱、旋律说唱或欧美黄金 Hip-Hop',
+    prompt: '我想听说唱，帮我推荐几首制作精良、氛围和韵脚都很顶的代表作',
   },
   {
     icon: CloudRain,
@@ -71,12 +86,6 @@ const INSPIRATION_CARDS = [
     title: '深夜沉浸专注',
     desc: '克制钢琴与通透器乐，进入心流',
     prompt: '深夜专注工作学习，来几首安静不抢戏的钢琴与纯音乐',
-  },
-  {
-    icon: Headphones,
-    title: '复古 R&B 律动',
-    desc: '丝绒和声与百听不腻的切分节奏',
-    prompt: '想听节奏松弛、高级耐听的复古 R&B 和灵魂乐',
   },
   {
     icon: Coffee,
@@ -92,7 +101,6 @@ const INSPIRATION_CARDS = [
   },
 ];
 
-/** 音质内联描边标签样式 */
 function qualityInlineClass(label: string): string {
   if (label.includes('母带') || label.includes('Hi-Res')) return 'q-tag hi';
   if (label.includes('无损')) return 'q-tag sq';
@@ -116,12 +124,34 @@ export function AiStudioView({
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
+
+  // BYOK 本地配置 + 服务端默认模型状态
+  const [userAiConfig, setUserAiConfig] = useState<UserAiConfig | null>(() => loadUserAiConfig());
+  const [serverStatus, setServerStatus] = useState<AiServerStatus | null>(null);
+  const [configOpen, setConfigOpen] = useState(false);
+
   const [streaming, setStreaming] = useState(false);
-  const [loadingTracksMsgId, setLoadingTracksMsgId] = useState<number | null>(null);
+  const [streamingMsgId, setStreamingMsgId] = useState<number | null>(null);
+  const [fetchingTracksMsgId, setFetchingTracksMsgId] = useState<number | null>(null);
   const [savingPlaylistMsgId, setSavingPlaylistMsgId] = useState<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollBottomRef = useRef<HTMLDivElement | null>(null);
+
+  const hasLocalConfig = isUserAiConfigReady(userAiConfig);
+  const hasAnyModelReady = hasLocalConfig || Boolean(serverStatus?.server_configured);
+
+  /** 检测服务端是否预置了默认模型 */
+  useEffect(() => {
+    api.ai
+      .status()
+      .then((res) => {
+        if (res.data) setServerStatus(res.data);
+      })
+      .catch(() => {
+        /* 保持静默 */
+      });
+  }, []);
 
   /** 拉取已登录用户的历史会话列表 */
   const loadConversations = useCallback(async () => {
@@ -139,24 +169,19 @@ export function AiStudioView({
 
   useEffect(() => {
     loadConversations();
-    if (!user) {
-      setActiveConvId(null);
-    }
+    if (!user) setActiveConvId(null);
   }, [user, loadConversations]);
 
-  // 消息更新时自动平滑滚到底部
   useEffect(() => {
     scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, streaming]);
 
-  // 卸载时中止未完成的流
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
 
-  /** 切换并加载某条历史对话的完整多轮消息与推荐曲目 */
   const handleSelectConversation = async (convId: string) => {
     if (streaming) abortRef.current?.abort();
     setActiveConvId(convId);
@@ -168,16 +193,15 @@ export function AiStudioView({
     }
   };
 
-  /** 开启一段全新空白对话 */
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort();
     setStreaming(false);
-    setLoadingTracksMsgId(null);
+    setStreamingMsgId(null);
+    setFetchingTracksMsgId(null);
     setActiveConvId(null);
     setMessages([]);
   };
 
-  /** 删除指定历史对话 */
   const handleDeleteConversation = async (e: React.MouseEvent, convId: string) => {
     e.stopPropagation();
     try {
@@ -193,7 +217,6 @@ export function AiStudioView({
     }
   };
 
-  /** 一键把本轮 AI 推荐曲目真正存成个人数据库里的自建歌单 */
   const handleSaveAsPlaylist = async (msg: AiChatMessage) => {
     if (!user) {
       onNotify('登录后即可将 AI 推荐一键存为个人歌单');
@@ -226,10 +249,16 @@ export function AiStudioView({
     }
   };
 
-  /** 发送一轮消息并消费真 SSE 流式回复 */
+  /** 发送一轮真实大模型流式对话（未配置时直接引导弹出配置窗口，绝不发假回复） */
   const sendMessage = async (customPrompt?: string) => {
     const prompt = (customPrompt ?? input).trim();
     if (!prompt || streaming) return;
+
+    if (!hasAnyModelReady) {
+      onNotify('请先配置你的 AI 模型 API 后再开始真实对话');
+      setConfigOpen(true);
+      return;
+    }
 
     if (customPrompt === undefined) setInput('');
     const tempUserId = Date.now();
@@ -257,15 +286,29 @@ export function AiStudioView({
 
     setMessages((prev) => [...prev, userMsg, assistantStub]);
     setStreaming(true);
-    setLoadingTracksMsgId(tempAssistantId);
+    setStreamingMsgId(tempAssistantId);
+    setFetchingTracksMsgId(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
     let resolvedConvId = activeConvId;
 
+    const llmPayload =
+      hasLocalConfig && userAiConfig
+        ? {
+            base_url: userAiConfig.baseUrl,
+            api_key: userAiConfig.apiKey,
+            model: userAiConfig.model,
+          }
+        : undefined;
+
     try {
       await api.ai.chatStream(
-        { prompt, conversation_id: activeConvId },
+        {
+          prompt,
+          conversation_id: activeConvId,
+          llm_config: llmPayload,
+        },
         {
           onMeta: (meta) => {
             if (meta.conversation_id) {
@@ -278,8 +321,13 @@ export function AiStudioView({
               prev.map((m) => (m.id === tempAssistantId ? { ...m, content: m.content + chunk } : m)),
             );
           },
+          onStatus: (st) => {
+            if (st.phase === 'fetching_tracks') {
+              setFetchingTracksMsgId(tempAssistantId);
+            }
+          },
           onTracks: (payload) => {
-            setLoadingTracksMsgId(null);
+            setFetchingTracksMsgId(null);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === tempAssistantId
@@ -287,6 +335,9 @@ export function AiStudioView({
                   : m,
               ),
             );
+          },
+          onError: (err) => {
+            onNotify(err.message);
           },
           onDone: (done) => {
             if (done.conversation_id) {
@@ -303,24 +354,50 @@ export function AiStudioView({
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        const msg = err instanceof ApiError ? err.message : '暂时无法连接 AI 推荐服务，请稍后再试';
-        onNotify(msg);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempAssistantId && !m.content ? { ...m, content: `抱歉，${msg}` } : m,
-          ),
-        );
+        if (err instanceof ApiError && err.code === 41201) {
+          // 未配置模型：撤回空白占位消息并自动弹出配置面板
+          setMessages((prev) => prev.filter((m) => m.id !== tempUserId && m.id !== tempAssistantId));
+          onNotify('请先配置你的 AI 模型 API');
+          setConfigOpen(true);
+        } else {
+          const msg = err instanceof ApiError ? err.message : '连接大模型服务失败，请检查网络或 API 配置';
+          onNotify(msg);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAssistantId && !m.content ? { ...m, content: `请求未成功：${msg}` } : m,
+            ),
+          );
+        }
       }
     } finally {
       setStreaming(false);
-      setLoadingTracksMsgId(null);
+      setStreamingMsgId(null);
+      setFetchingTracksMsgId(null);
       abortRef.current = null;
     }
   };
 
+  const activeModelLabel =
+    hasLocalConfig && userAiConfig
+      ? `${getProviderDisplayName(userAiConfig.providerId)} · ${userAiConfig.model}`
+      : serverStatus?.server_configured
+        ? `默认模型 · ${serverStatus.default_model || '已就绪'}`
+        : null;
+
   return (
     <div className="ai-studio">
-      {/* 左侧历史对话管理栏 */}
+      {/* BYOK 模型配置弹窗 */}
+      <AiConfigModal
+        open={configOpen}
+        initialConfig={userAiConfig}
+        onClose={() => setConfigOpen(false)}
+        onSaved={(cfg) => {
+          setUserAiConfig(cfg);
+          onNotify(cfg ? `已启用 ${getProviderDisplayName(cfg.providerId)} (${cfg.model})` : '已清除本机 AI 配置');
+        }}
+      />
+
+      {/* 左侧历史对话栏 + 底部模型配置状态卡 */}
       <aside className="ai-sidebar">
         <button className="btn-primary ai-new-btn" onClick={handleNewChat}>
           <Plus size={15} />
@@ -355,7 +432,7 @@ export function AiStudioView({
             )
           ) : (
             <div className="ai-conv-guest">
-              <div className="ai-conv-empty">登录后可云端保存对话记录，并结合你的真实听歌记录做个性化选歌。</div>
+              <div className="ai-conv-empty">登录后可保存对话历史，并结合你的听歌记录进行个性化推荐。</div>
               <button className="btn-soft" style={{ width: '100%', justifyContent: 'center' }} onClick={onOpenAuth}>
                 登录开启记忆
               </button>
@@ -363,12 +440,21 @@ export function AiStudioView({
           )}
         </div>
 
-        {user && (
-          <div className="ai-taste-pill">
-            <Sparkles size={13} />
-            <span>已结合你的近期听歌偏好</span>
+        {/* 左侧底部：当前接入的真实模型卡片 / 去配置入口 */}
+        <button
+          className={`ai-model-card ${hasAnyModelReady ? 'ready' : 'unconfigured'}`}
+          onClick={() => setConfigOpen(true)}
+          title="配置或切换你的 AI 模型 API"
+        >
+          <div className="ai-model-row">
+            <span className={`ai-model-dot ${hasAnyModelReady ? 'on' : ''}`} />
+            <span className="ai-model-state">{hasAnyModelReady ? '模型已连接' : '未配置模型 API'}</span>
+            <Settings2 size={14} className="muted-icon" style={{ marginLeft: 'auto' }} />
           </div>
-        )}
+          <div className="ai-model-sub">
+            {activeModelLabel || '点击配置 DeepSeek / OpenAI 等'}
+          </div>
+        </button>
       </aside>
 
       {/* 右侧沉浸对话与选歌主舞台 */}
@@ -376,13 +462,33 @@ export function AiStudioView({
         <div className="ai-messages-scroll">
           {messages.length === 0 ? (
             <div className="ai-welcome">
+              {/* 未配置模型时，在顶部给出清晰醒目、零敷衍的引导条 */}
+              {!hasAnyModelReady && (
+                <div className="ai-setup-banner">
+                  <div className="ai-setup-left">
+                    <div className="ai-setup-icon">
+                      <KeyRound size={18} />
+                    </div>
+                    <div>
+                      <div className="ai-setup-title">先接入你自己的 AI 模型，再开启真实对话</div>
+                      <div className="ai-setup-desc">
+                        支持 DeepSeek、OpenAI、通义千问、Kimi、硅基流动及本机 Ollama，密钥仅保存在你本机。
+                      </div>
+                    </div>
+                  </div>
+                  <button className="btn-primary lg" onClick={() => setConfigOpen(true)}>
+                    前往配置 API
+                  </button>
+                </div>
+              )}
+
               <div className="ai-welcome-head">
                 <div className="ai-welcome-icon">
                   <Sparkles size={24} />
                 </div>
                 <h1 className="ai-welcome-title">今天想听点什么？</h1>
                 <p className="ai-welcome-sub">
-                  告诉我你的心情、正在做的事或喜欢的氛围，直接为你挑好可一秒播放的高清曲目。
+                  聊心情、聊流派、聊专辑幕后，或让我直接为你挑好一组能立刻播放的无损歌单。
                 </p>
               </div>
 
@@ -409,7 +515,8 @@ export function AiStudioView({
             <div className="ai-thread">
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
-                const isThisStreaming = streaming && loadingTracksMsgId === msg.id;
+                const isThisStreaming = streaming && streamingMsgId === msg.id;
+                const isFetchingTracks = fetchingTracksMsgId === msg.id;
                 return (
                   <div key={msg.id} className={`ai-msg-row ${isUser ? 'user' : 'assistant'}`}>
                     <div className={`ai-avatar ${isUser ? 'user' : 'bot'}`}>
@@ -418,23 +525,21 @@ export function AiStudioView({
 
                     <div className="ai-msg-body">
                       <div className={`ai-bubble ${isUser ? 'user' : 'assistant'}`}>
-                        {msg.content || (isThisStreaming ? '正在为你构思歌单...' : '')}
-                        {isThisStreaming && <span className="ai-cursor" />}
+                        {msg.content || (isThisStreaming ? '正在思考...' : '')}
+                        {isThisStreaming && !isFetchingTracks && <span className="ai-cursor" />}
                       </div>
 
-                      {/* 正在召回高清曲目时的轻提示 */}
-                      {!isUser && loadingTracksMsgId === msg.id && msg.content && (
+                      {!isUser && isFetchingTracks && (
                         <div className="ai-fetching-tracks">
                           <Loader2 size={13} className="spin" />
-                          <span>正在匹配高解析曲目...</span>
+                          <span>正在为你匹配可播放的高清曲目...</span>
                         </div>
                       )}
 
-                      {/* 内嵌可立即播放的真实高清推荐曲目卡片组 */}
                       {!isUser && msg.tracks.length > 0 && (
                         <div className="ai-track-pack">
                           <div className="ai-pack-head">
-                            <span className="ai-pack-title">为你挑选了 {msg.tracks.length} 首歌曲</span>
+                            <span className="ai-pack-title">为你匹配了 {msg.tracks.length} 首歌曲</span>
                             <div className="ai-pack-ops">
                               <button
                                 className="btn-primary sm"
@@ -520,7 +625,6 @@ export function AiStudioView({
                         </div>
                       )}
 
-                      {/* 灵感延伸检索胶囊 */}
                       {!isUser && msg.keywords.length > 0 && (
                         <div className="ai-kw-row">
                           <span className="ai-kw-label">延伸搜索：</span>
@@ -551,7 +655,11 @@ export function AiStudioView({
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="聊聊你此刻想听的音乐，或接着追问：再安静一点 / 换几首英文歌..."
+            placeholder={
+              hasAnyModelReady
+                ? '聊聊你此刻想听的音乐，或接着追问：再躁一点 / 换几首欧美说唱...'
+                : '请先点击左侧或上方「前往配置 API」接入你的大模型...'
+            }
             disabled={streaming}
           />
           {streaming ? (
