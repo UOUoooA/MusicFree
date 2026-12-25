@@ -1,3 +1,10 @@
+// =============================================================================
+// 前后端及多 Crate 共享领域模型与接口契约（musicfree-types）
+// 职责：
+//   统一定义枚举、业务 DTO（歌曲、用户、令牌、歌单、历史）与标准 API 响应信封，
+//   确保后端路由、服务层、核心引擎以及未来桌面端 IPC 使用完全一致的数据结构。
+// =============================================================================
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +19,12 @@ pub enum MusicSource {
 }
 
 impl MusicSource {
+    /// 返回全部内置音源列表
     pub fn all() -> Vec<Self> {
         vec![Self::Netease, Self::Qq, Self::Kuwo, Self::Migu]
     }
 
+    /// 转为标准小写标识（用于数据库存储、Redis Key 与接口路径）
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Netease => "netease",
@@ -25,6 +34,7 @@ impl MusicSource {
         }
     }
 
+    /// 转为面向前端展示的中文名
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Netease => "网易云音乐",
@@ -34,6 +44,7 @@ impl MusicSource {
         }
     }
 
+    /// 宽松解析外部传入的音源名（兼容大小写与简写）
     pub fn from_str_loose(s: &str) -> Option<Self> {
         match s.trim().to_lowercase().as_str() {
             "netease" | "wy" | "neteasemusicclient" => Some(Self::Netease),
@@ -57,6 +68,7 @@ pub enum AudioQuality {
 }
 
 impl AudioQuality {
+    /// 获取中文音质勋章文案
     pub fn label(&self) -> &'static str {
         match self {
             Self::Master => "母带",
@@ -67,6 +79,7 @@ impl AudioQuality {
         }
     }
 
+    /// 根据文件格式与码率粗略归档到 5 档音质
     pub fn from_hint(ext: &str, bitrate_kbps: Option<u32>) -> Self {
         let ext_l = ext.to_lowercase();
         let br = bitrate_kbps.unwrap_or(0);
@@ -86,10 +99,10 @@ impl AudioQuality {
     }
 }
 
-/// 统一音轨实体
+/// 统一音轨实体（搜索结果与数据库 tracks 快照共用）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
-    /// 全局唯一复合 ID：例如 "netease:186016"
+    /// 全局唯一复合 ID：例如 "netease:287398"
     pub id: String,
     pub source: MusicSource,
     pub source_id: String,
@@ -113,7 +126,7 @@ pub struct SourceInfo {
     pub healthy: bool,
 }
 
-/// 搜索接口返回
+/// 搜索接口返回载体
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
     pub query: String,
@@ -122,6 +135,7 @@ pub struct SearchResult {
     pub source_stats: Vec<SourceSearchStat>,
 }
 
+/// 单个音源本次检索的耗时与数量统计
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceSearchStat {
     pub source: MusicSource,
@@ -130,7 +144,7 @@ pub struct SourceSearchStat {
     pub error: Option<String>,
 }
 
-/// 歌词返回
+/// 歌词返回载体
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LyricPayload {
     pub track_id: String,
@@ -138,7 +152,7 @@ pub struct LyricPayload {
     pub tlyric: Option<String>,
 }
 
-/// 收藏记录（持久化到 SQLite / PostgreSQL）
+/// 收藏/歌单曲目视图记录（用于接口输出与前端兼容）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FavoriteRecord {
     pub track_id: String,
@@ -154,35 +168,91 @@ pub struct FavoriteRecord {
     pub created_at: DateTime<Utc>,
 }
 
-/// 统一 API 响应信封
+/// 对外暴露的安全用户信息（绝不包含 password_hash 等敏感字段！）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserProfile {
+    pub id: String,
+    pub username: String,
+    pub email: String,
+    pub nickname: String,
+    pub avatar_url: Option<String>,
+    pub role: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 双 Token 凭据：短期 JWT AccessToken + 长期可吊销 RefreshToken
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthTokens {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub token_type: String,
+    pub expires_in_secs: u64,
+}
+
+/// 注册与登录接口统一返回体
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthResponse {
+    pub user: UserProfile,
+    pub tokens: AuthTokens,
+}
+
+/// 歌单概览模型（统一承载系统默认「我喜欢」与用户自建歌单）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub description: String,
+    pub cover_url: Option<String>,
+    pub is_favorite: bool,
+    pub is_public: bool,
+    pub track_count: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 统一 REST API 响应信封（全站所有 JSON 接口必须遵守）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse<T> {
+    /// 业务状态码：0 表示成功，非 0 为细粒度业务错误码（见 ARCHITECTURE.md）
     pub code: i32,
     pub message: String,
     pub data: Option<T>,
+    /// 链路追踪 ID，便于线上问题排查与日志关联
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     pub latency_ms: u64,
     pub cache_hit: bool,
 }
 
 impl<T> ApiResponse<T> {
+    /// 构造成功响应
     pub fn ok(data: T, latency_ms: u64, cache_hit: bool) -> Self {
         Self {
             code: 0,
             message: "ok".to_string(),
             data: Some(data),
+            request_id: None,
             latency_ms,
             cache_hit,
         }
     }
 
+    /// 构造错误响应
     pub fn err(code: i32, message: impl Into<String>, latency_ms: u64) -> Self {
         Self {
             code,
             message: message.into(),
             data: None,
+            request_id: None,
             latency_ms,
             cache_hit: false,
         }
+    }
+
+    /// 附加本次请求的追踪 ID
+    pub fn with_request_id(mut self, req_id: impl Into<String>) -> Self {
+        self.request_id = Some(req_id.into());
+        self
     }
 }
 

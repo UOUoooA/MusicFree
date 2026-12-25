@@ -5,6 +5,9 @@
 
 use std::env;
 
+/// 默认开发态 JWT 密钥（仅用于本地零配置启动，线上必须通过 JWT_SECRET 覆盖）
+pub const DEV_DEFAULT_JWT_SECRET: &str = "musicfree-dev-secret-please-change-in-production-32bytes";
+
 /// 应用全局配置结构体
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -16,6 +19,12 @@ pub struct AppConfig {
     pub database_url: String,
     /// Redis 连接串（可选）：留空或连接失败时自动降级为内存缓存
     pub redis_url: Option<String>,
+    /// JWT 签名密钥（HS256）
+    pub jwt_secret: String,
+    /// 短期 Access Token 有效期（秒，默认 1800 秒 = 30 分钟）
+    pub jwt_access_ttl_secs: u64,
+    /// 长期 Refresh Token 有效期（天，默认 14 天）
+    pub jwt_refresh_ttl_days: i64,
     /// 搜歌结果缓存有效期（秒），默认 300 秒
     pub search_cache_ttl_secs: u64,
     /// 预留 AI 后端配置：OpenAI 兼容接口地址（如 DeepSeek / OpenAI / OneAPI）
@@ -29,7 +38,6 @@ pub struct AppConfig {
 impl AppConfig {
     /// 从当前目录的 `.env` 文件与系统环境变量加载配置，未设置时回退到安全默认值
     pub fn from_env() -> Self {
-        // 尝试加载 .env（如果文件不存在则忽略，方便容器环境中直接用系统环境变量）
         let _ = dotenvy::dotenv();
 
         let host = env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
@@ -45,12 +53,25 @@ impl AppConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+
+        let jwt_secret = env::var("JWT_SECRET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() >= 16)
+            .unwrap_or_else(|| DEV_DEFAULT_JWT_SECRET.to_string());
+        let jwt_access_ttl_secs = env::var("JWT_ACCESS_TTL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1800);
+        let jwt_refresh_ttl_days = env::var("JWT_REFRESH_TTL_DAYS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(14);
         let search_cache_ttl_secs = env::var("SEARCH_CACHE_TTL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(300);
 
-        // 读取可选环境变量：将空字符串自动转为 None
         let opt_env = |k: &str| {
             env::var(k)
                 .ok()
@@ -63,6 +84,9 @@ impl AppConfig {
             port,
             database_url,
             redis_url,
+            jwt_secret,
+            jwt_access_ttl_secs,
+            jwt_refresh_ttl_days,
             search_cache_ttl_secs,
             llm_base_url: opt_env("LLM_BASE_URL"),
             llm_api_key: opt_env("LLM_API_KEY"),
