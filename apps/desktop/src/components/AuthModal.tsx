@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { AudioWaveform, Check, Eye, EyeOff, Loader2, Lock, Mail, User, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Loader2, Lock, Mail, User, X } from 'lucide-react';
 import { api, ApiError, type UserProfile } from '../lib/api';
 import {
   clearRememberedCredentials,
@@ -128,7 +128,19 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         {/* 极简品牌页眉 */}
         <div className="auth-header">
           <div className="auth-mark">
-            <AudioWaveform size={17} />
+            <svg width="36" height="36" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="mfGoldAuth" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#f3c567" />
+                  <stop offset="100%" stopColor="#c98b24" />
+                </linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="9" fill="url(#mfGoldAuth)" />
+              <rect x="7.5" y="13.5" width="3" height="9" rx="1.5" fill="#111115" />
+              <rect x="12.5" y="8.5" width="3" height="15" rx="1.5" fill="#111115" />
+              <rect x="17.5" y="11" width="3" height="12.5" rx="1.5" fill="#111115" />
+              <rect x="22.5" y="15" width="3" height="7.5" rx="1.5" fill="#111115" />
+            </svg>
           </div>
           <div>
             <div className="auth-title">{mode === 'login' ? '欢迎回到 MusicFree' : '创建 MusicFree ID'}</div>

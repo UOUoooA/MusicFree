@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
-  AudioWaveform,
   BarChart3,
   ChevronDown,
   ChevronLeft,
@@ -709,212 +708,65 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= 1. 原生无边框桌面标题栏（< 返回 + 居中搜索 + 右上角头像） ================= */}
-      <header className="titlebar" data-tauri-drag-region>
-        <div className="tb-brand" data-tauri-drag-region>
-          <div className="tb-logo">
-            <AudioWaveform size={13} />
-          </div>
-          <span className="tb-title">MusicFree</span>
-          <span className="tb-ver">MASTER</span>
-        </div>
-
-        <div className="cmd-search-wrap" data-tauri-drag-region>
-          <button
-            className={`nav-back-btn ${tab !== 'discover' ? 'active' : ''}`}
-            disabled={tab === 'discover'}
-            onClick={() => setTab('discover')}
-            title="返回发现推荐"
-          >
-            <ChevronLeft size={15} />
-          </button>
-
-          <div className="cmd-search">
-            {searching ? (
-              <Loader2 size={13} className="spin accent-icon" />
-            ) : (
-              <Search size={13} className="muted-icon" />
-            )}
-            <input
-              ref={searchInputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && doSearch()}
-              placeholder="检索曲目、歌手、专辑..."
-            />
-            {query && (
-              <button
-                className="cmd-clear-btn"
-                onClick={() => {
-                  setQuery('');
-                  if (tab === 'search') setTab('discover');
-                }}
-                title="清空"
-              >
-                <X size={12} />
-              </button>
-            )}
-            <span className="kbd-hint">Ctrl K</span>
-          </div>
-        </div>
-
-        {/* 右上角：头像账号入口 + 分隔线 + 原生窗口按钮 */}
-        <div className="tb-right">
-          <div className="tb-account-wrap" onClick={(e) => e.stopPropagation()}>
-            {user ? (
-              <button
-                className={`account-avatar-btn ${accountMenuOpen ? 'open' : ''}`}
-                onClick={() => setAccountMenuOpen((v) => !v)}
-                title={`${user.nickname} (@${user.username})`}
-              >
-                <span className="avatar-ring">{userInitial}</span>
-                <span className="account-nick">{user.nickname}</span>
-                <ChevronDown size={12} className="account-chevron" />
-              </button>
-            ) : (
-              <button
-                className="account-pill-btn"
-                onClick={() => setAuthOpen(true)}
-                title="登录或注册 MusicFree ID"
-              >
-                <User size={13} />
-                <span>登录</span>
-              </button>
-            )}
-
-            {user && accountMenuOpen && (
-              <div className="account-popover">
-                <div className="ap-header">
-                  <div className="avatar-ring lg">{userInitial}</div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="ap-name">{user.nickname}</div>
-                    <div className="ap-meta">
-                      @{user.username} · {user.email}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="ap-stats">
-                  <button
-                    className="ap-stat-cell"
-                    onClick={() => {
-                      setTab('playlists');
-                      setAccountMenuOpen(false);
-                    }}
-                  >
-                    <span className="mono ap-stat-num">{playlists.length}</span>
-                    <span className="ap-stat-lbl">歌单</span>
-                  </button>
-                  <button
-                    className="ap-stat-cell"
-                    onClick={() => {
-                      setTab('favorites');
-                      setAccountMenuOpen(false);
-                    }}
-                  >
-                    <span className="mono ap-stat-num">{favorites.length}</span>
-                    <span className="ap-stat-lbl">收藏</span>
-                  </button>
-                </div>
-
-                <div className="ap-list">
-                  <button
-                    className="ap-item"
-                    onClick={() => {
-                      setTab('history');
-                      setAccountMenuOpen(false);
-                    }}
-                  >
-                    <BarChart3 size={14} />
-                    <span>30 天听歌洞察</span>
-                  </button>
-                  <button
-                    className="ap-item"
-                    onClick={() => {
-                      setTab('backend');
-                      setAccountMenuOpen(false);
-                    }}
-                  >
-                    <Server size={14} />
-                    <span>节点与云同步配置</span>
-                  </button>
-                </div>
-
-                <div className="ap-divider" />
-
-                <div className="ap-list">
-                  <button className="ap-item" onClick={() => handleLogout(false)}>
-                    <LogOut size={14} />
-                    <span>退出当前设备</span>
-                  </button>
-                  <button className="ap-item danger" onClick={() => handleLogout(true)}>
-                    <ShieldOff size={14} />
-                    <span>退出全部设备</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <span className="tb-divider" />
-
-          <div className="tb-win-controls">
-            {isTauriRuntime() ? (
-              <>
-                <button className="win-btn" onClick={() => winAction('min')} title="最小化">
-                  <Minus size={14} />
-                </button>
-                <button className="win-btn" onClick={() => winAction('max')} title="最大化 / 还原">
-                  <Maximize2 size={12} />
-                </button>
-                <button className="win-btn close" onClick={() => winAction('close')} title="关闭">
-                  <X size={14} />
-                </button>
-              </>
-            ) : (
-              <span className="tb-ver">WEB</span>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* ================= 2. 主工作区（左侧直出歌单栏 + 主舞台 + 右侧队列抽屉） ================= */}
+      {/* ================= 1. 主体双栏（通顶左侧栏 + 右侧无压抑顶栏与主舞台） ================= */}
       <div className="workspace">
         <aside className="rail">
+          {/* 左侧通顶品牌区：定制 32px 暖金声波黑胶 SVG 徽标 + 18px 几何字标 */}
+          <div className="rail-brand" data-tauri-drag-region>
+            <div className="brand-emblem" onClick={() => setTab('discover')} title="MusicFree">
+              <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="mfGold" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#f3c567" />
+                    <stop offset="100%" stopColor="#c98b24" />
+                  </linearGradient>
+                </defs>
+                <rect width="32" height="32" rx="9" fill="url(#mfGold)" />
+                <rect x="7.5" y="13.5" width="3" height="9" rx="1.5" fill="#111115" />
+                <rect x="12.5" y="8.5" width="3" height="15" rx="1.5" fill="#111115" />
+                <rect x="17.5" y="11" width="3" height="12.5" rx="1.5" fill="#111115" />
+                <rect x="22.5" y="15" width="3" height="7.5" rx="1.5" fill="#111115" />
+              </svg>
+            </div>
+            <span className="brand-wordmark" data-tauri-drag-region>
+              MusicFree
+            </span>
+          </div>
+
           <div className="rail-scroll">
             <nav className="rail-nav">
               <button
                 className={`rail-btn ${tab === 'discover' || tab === 'search' ? 'active' : ''}`}
                 onClick={() => setTab('discover')}
               >
-                <Compass size={15} />
-                发现推荐
+                <Compass size={18} strokeWidth={1.9} />
+                <span>发现推荐</span>
               </button>
               <button className={`rail-btn ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
-                <Heart size={15} />
-                我的收藏
+                <Heart size={18} strokeWidth={1.9} />
+                <span>我的收藏</span>
                 <span className="rail-pill">{favorites.length}</span>
               </button>
               <button className={`rail-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-                <BarChart3 size={15} />
-                听歌洞察
+                <BarChart3 size={18} strokeWidth={1.9} />
+                <span>听歌洞察</span>
               </button>
               <button className={`rail-btn ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
-                <Sparkles size={15} />
-                AI 策展室
+                <Sparkles size={18} strokeWidth={1.9} />
+                <span>AI 策展室</span>
               </button>
               <button className={`rail-btn ${tab === 'lyrics' ? 'active' : ''}`} onClick={() => setTab('lyrics')}>
-                <Disc3 size={15} />
-                沉浸剧场
+                <Disc3 size={18} strokeWidth={1.9} />
+                <span>沉浸剧场</span>
               </button>
             </nav>
 
             <div className="rail-divider" />
 
-            {/* 左侧直出个人歌单资产区（消灭空黑洞，像成熟桌面端一样一键直达） */}
+            {/* 左侧直出个人歌单资产区 */}
             <div className="rail-pl-header">
               <span className="rail-section-label" style={{ padding: 0 }}>
-                创建的歌单 {user ? `(${playlists.length})` : ''}
+                创建的歌单 {user ? `${playlists.length}` : ''}
               </span>
               <button
                 className="rail-add-btn"
@@ -927,7 +779,7 @@ export default function App() {
                   setQuickCreatingPl((v) => !v);
                 }}
               >
-                <Plus size={13} />
+                <Plus size={14} />
               </button>
             </div>
 
@@ -957,7 +809,7 @@ export default function App() {
                       }}
                     >
                       <span className={`rail-pl-thumb ${pl.is_favorite ? 'fav' : ''}`}>
-                        {pl.is_favorite ? <Heart size={12} fill="currentColor" /> : <ListMusic size={12} />}
+                        {pl.is_favorite ? <Heart size={14} fill="currentColor" /> : <ListMusic size={14} />}
                       </span>
                       <span className="rail-pl-name">{pl.name}</span>
                       <span className="rail-pl-cnt mono">{pl.track_count}</span>
@@ -967,13 +819,13 @@ export default function App() {
               </div>
             ) : (
               <button className="rail-guest-pl" onClick={() => setAuthOpen(true)}>
-                <ListMusic size={14} className="accent-icon" />
+                <ListMusic size={15} className="accent-icon" />
                 <span>登录同步我的歌单</span>
               </button>
             )}
           </div>
 
-          {/* 极简底部引擎铭牌（点击直达后端控制台） */}
+          {/* 左下角极简引擎铭牌 */}
           <button
             className={`engine-strip ${tab === 'backend' ? 'active' : ''}`}
             onClick={() => setTab('backend')}
@@ -984,7 +836,7 @@ export default function App() {
                 <span className={`dot-live ${health ? '' : 'off'}`} />
                 {health ? 'Rust Core' : 'Engine Offline'}
               </span>
-              <Activity size={12} className="muted-icon" />
+              <Activity size={13} className="muted-icon" />
             </div>
             <div className="es-meta mono">
               {health ? `${health.db_driver} · ${health.cache_backend}` : '127.0.0.1:3080'}
@@ -993,6 +845,166 @@ export default function App() {
         </aside>
 
         <main className="stage">
+          {/* 右侧舒展顶栏（64px 高度，无生硬切割线：左对齐返回与搜索，右侧头像与原生窗口控制） */}
+          <header className="stage-topbar" data-tauri-drag-region>
+            <div className="cmd-search-wrap" data-tauri-drag-region>
+              <button
+                className={`nav-back-btn ${tab !== 'discover' ? 'active' : ''}`}
+                disabled={tab === 'discover'}
+                onClick={() => setTab('discover')}
+                title="返回发现推荐"
+              >
+                <ChevronLeft size={17} />
+              </button>
+
+              <div className="cmd-search">
+                {searching ? (
+                  <Loader2 size={15} className="spin accent-icon" />
+                ) : (
+                  <Search size={15} className="muted-icon" />
+                )}
+                <input
+                  ref={searchInputRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && doSearch()}
+                  placeholder="搜索曲目、歌手、专辑..."
+                />
+                {query && (
+                  <button
+                    className="cmd-clear-btn"
+                    onClick={() => {
+                      setQuery('');
+                      if (tab === 'search') setTab('discover');
+                    }}
+                    title="清空"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+                <span className="kbd-hint">Ctrl K</span>
+              </div>
+            </div>
+
+            <div className="tb-right">
+              <div className="tb-account-wrap" onClick={(e) => e.stopPropagation()}>
+                {user ? (
+                  <button
+                    className={`account-avatar-btn ${accountMenuOpen ? 'open' : ''}`}
+                    onClick={() => setAccountMenuOpen((v) => !v)}
+                    title={`${user.nickname} (@${user.username})`}
+                  >
+                    <span className="avatar-ring">{userInitial}</span>
+                    <span className="account-nick">{user.nickname}</span>
+                    <ChevronDown size={14} className="account-chevron" />
+                  </button>
+                ) : (
+                  <button
+                    className="account-pill-btn"
+                    onClick={() => setAuthOpen(true)}
+                    title="登录或注册 MusicFree ID"
+                  >
+                    <User size={14} />
+                    <span>登录</span>
+                  </button>
+                )}
+
+                {user && accountMenuOpen && (
+                  <div className="account-popover">
+                    <div className="ap-header">
+                      <div className="avatar-ring lg">{userInitial}</div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="ap-name">{user.nickname}</div>
+                        <div className="ap-meta">
+                          @{user.username} · {user.email}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ap-stats">
+                      <button
+                        className="ap-stat-cell"
+                        onClick={() => {
+                          setTab('playlists');
+                          setAccountMenuOpen(false);
+                        }}
+                      >
+                        <span className="mono ap-stat-num">{playlists.length}</span>
+                        <span className="ap-stat-lbl">歌单</span>
+                      </button>
+                      <button
+                        className="ap-stat-cell"
+                        onClick={() => {
+                          setTab('favorites');
+                          setAccountMenuOpen(false);
+                        }}
+                      >
+                        <span className="mono ap-stat-num">{favorites.length}</span>
+                        <span className="ap-stat-lbl">收藏</span>
+                      </button>
+                    </div>
+
+                    <div className="ap-list">
+                      <button
+                        className="ap-item"
+                        onClick={() => {
+                          setTab('history');
+                          setAccountMenuOpen(false);
+                        }}
+                      >
+                        <BarChart3 size={15} />
+                        <span>30 天听歌洞察</span>
+                      </button>
+                      <button
+                        className="ap-item"
+                        onClick={() => {
+                          setTab('backend');
+                          setAccountMenuOpen(false);
+                        }}
+                      >
+                        <Server size={15} />
+                        <span>节点与云同步配置</span>
+                      </button>
+                    </div>
+
+                    <div className="ap-divider" />
+
+                    <div className="ap-list">
+                      <button className="ap-item" onClick={() => handleLogout(false)}>
+                        <LogOut size={15} />
+                        <span>退出当前设备</span>
+                      </button>
+                      <button className="ap-item danger" onClick={() => handleLogout(true)}>
+                        <ShieldOff size={15} />
+                        <span>退出全部设备</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <span className="tb-divider" />
+
+              <div className="tb-win-controls">
+                {isTauriRuntime() ? (
+                  <>
+                    <button className="win-btn" onClick={() => winAction('min')} title="最小化">
+                      <Minus size={16} />
+                    </button>
+                    <button className="win-btn" onClick={() => winAction('max')} title="最大化 / 还原">
+                      <Maximize2 size={14} />
+                    </button>
+                    <button className="win-btn close" onClick={() => winAction('close')} title="关闭">
+                      <X size={16} />
+                    </button>
+                  </>
+                ) : (
+                  <span className="tb-ver">WEB</span>
+                )}
+              </div>
+            </div>
+          </header>
+
           <div className="stage-scroll">
             {/* 发现页：三层真实高清唱片画廊 */}
             {tab === 'discover' && (
