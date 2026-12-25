@@ -1,3 +1,12 @@
+// =============================================================================
+// AI 后端能力扩展路由（/api/v1/ai）
+// 定位：作为你的 AI 后端练手试验场，当前已实现“自然语言情绪/场景点歌”。
+// 后续你可以在此继续扩展：
+//   - SSE 流式对话（axum::response::Sse）
+//   - 听歌记录向量化 + RAG 个性化推荐
+//   - Function Calling 自动控制播放器切歌/建歌单
+// =============================================================================
+
 use std::time::Instant;
 
 use axum::{extract::State, routing::post, Json, Router};
@@ -11,19 +20,24 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/recommend", post(ai_recommend))
 }
 
+/// 前端发来的自然语言心情/场景输入
 #[derive(Debug, Deserialize)]
 struct RecommendReq {
     prompt: String,
 }
 
+/// 返回给前端的推荐结果：说明文字 + 可直接点搜的关键词列表
 #[derive(Debug, Serialize)]
 struct RecommendResp {
+    /// "llm" 表示走真实大模型；"local_fallback" 表示未配 Key 时的本地规则兜底
     mode: String,
     summary: String,
     keywords: Vec<String>,
 }
 
-/// AI 语义点歌接口（配置 LLM_BASE_URL / LLM_API_KEY 后直连 OpenAI 兼容大模型）
+/// POST /api/v1/ai/recommend
+/// 若 `.env` 中配置了 `LLM_BASE_URL` 与 `LLM_API_KEY`，则调用 OpenAI 兼容 Chat Completions 接口；
+/// 否则平滑回退到内置关键词规则，确保没买 API Key 时也能正常联调前端。
 async fn ai_recommend(
     State(state): State<AppState>,
     Json(req): Json<RecommendReq>,
@@ -34,6 +48,7 @@ async fn ai_recommend(
         return Json(ApiResponse::err(400, "请输入你此刻的心情或听歌场景", 0));
     }
 
+    // 分支 1：已配置大模型接口时，发送标准 OpenAI 兼容对话请求并解析结构化 JSON 输出
     if let (Some(base), Some(key)) = (&state.config.llm_base_url, &state.config.llm_api_key) {
         let model = state
             .config
@@ -94,7 +109,7 @@ async fn ai_recommend(
         }
     }
 
-    // 未配置大模型 Key 时的轻量本地规则兜底（开箱即可联调测试）
+    // 分支 2：未配置大模型 Key（或调用失败）时的轻量本地规则兜底
     let keywords = if prompt.contains("代码") || prompt.contains("专注") || prompt.contains("学习") {
         vec!["Lo-Fi".into(), "坂本龙一".into(), "Synthwave".into(), "纯音乐 专注".into()]
     } else if prompt.contains("深夜") || prompt.contains("雨") || prompt.contains("emo") {

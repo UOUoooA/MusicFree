@@ -1,3 +1,13 @@
+// =============================================================================
+// 音乐业务路由模块（/api/v1/music）
+// 涵盖核心音乐接口：
+//   - GET /sources             列出可用音源
+//   - GET /search              多源并发搜索（接入 Redis / Moka 缓存）
+//   - GET /stream/{source}/{id} 仅返回解析出的音频直链 JSON（便于调试与下载）
+//   - GET /play/{source}/{id}   音频流反向代理（透传 Range 实现拖动进度 + 补全防盗链 Referer）
+//   - GET /lyric/{source}/{id}  获取同步 LRC 歌词（缓存 1 小时）
+// =============================================================================
+
 use std::time::Instant;
 
 use axum::{
@@ -13,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
 
+/// 挂载音乐模块全部子路由
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/sources", get(list_sources))
@@ -22,10 +33,12 @@ pub fn router() -> Router<AppState> {
         .route("/lyric/{source}/{id}", get(fetch_lyric))
 }
 
+/// 返回后端支持的所有音源列表
 async fn list_sources(State(state): State<AppState>) -> Json<ApiResponse<Vec<SourceInfo>>> {
     Json(ApiResponse::ok(state.engine.list_sources(), 0, false))
 }
 
+/// 搜索接口查询参数：例如 `?q=孙燕姿&sources=netease,qq&limit=10`
 #[derive(Debug, Deserialize)]
 struct SearchParams {
     q: String,
@@ -33,6 +46,7 @@ struct SearchParams {
     limit: Option<usize>,
 }
 
+/// 多源并发搜歌（带二级缓存：优先命中 Redis / Moka，未命中再实时并发请求）
 async fn search_tracks(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
@@ -43,6 +57,7 @@ async fn search_tracks(
         return Json(ApiResponse::err(400, "搜索关键词不能为空", 0));
     }
 
+    // 解析逗号分隔的音源列表，未传则默认搜索全部 4 个音源
     let sources: Vec<MusicSource> = params
         .sources
         .as_deref()
@@ -59,14 +74,17 @@ async fn search_tracks(
     } else {
         sources.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")
     };
+    // 构造规范化缓存 Key（相同条件重复搜索可在 1ms 内直接返回）
     let cache_key = format!("mf:search:v2:{}:{}:{}", src_key, limit, q.to_lowercase());
 
+    // 1. 先查缓存，命中时响应里标记 cache_hit = true
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(result) = serde_json::from_str::<SearchResult>(&cached) {
             return Json(ApiResponse::ok(result, start.elapsed().as_millis() as u64, true));
         }
     }
 
+    // 2. 缓存未命中，触发 Rust 多源异步并发引擎
     let result = state.engine.search(q, &sources, limit).await;
     if result.total > 0 {
         if let Ok(serialized) = serde_json::to_string(&result) {
@@ -80,6 +98,7 @@ async fn search_tracks(
     Json(ApiResponse::ok(result, start.elapsed().as_millis() as u64, false))
 }
 
+/// 缓存与返回音频直链的精简载体
 #[derive(Debug, Serialize, Deserialize)]
 struct StreamPayload {
     url: String,
@@ -87,6 +106,7 @@ struct StreamPayload {
     ext: String,
 }
 
+/// 解析并返回歌曲直链元信息（缓存 10 分钟，避免频繁重复打第三方解析节点）
 async fn resolve_stream(
     State(state): State<AppState>,
     Path((source_str, id)): Path<(String, String)>,
@@ -119,7 +139,12 @@ async fn resolve_stream(
     }
 }
 
-/// 音频流代理（自动透传 Range + 缓存失效自动重解析 + Referer 补全）
+/// 音频流反向代理：
+/// 为什么要走后端代理而不让前端 `<audio>` 直接连上游？
+///   1. 上游音源常校检 `Referer` 头，前端直接请求会报 403 防盗链；
+///   2. 透传客户端的 `Range` 请求头，支持毫秒级拖动音频进度条；
+///   3. 采用零拷贝异步流式转发（`Body::from_stream`），边下边播，不占用服务端内存；
+///   4. 如果缓存里的旧直链过期失效，后端会自动重新解析一次再继续转发。
 async fn proxy_audio_stream(
     State(state): State<AppState>,
     Path((source_str, id)): Path<(String, String)>,
@@ -129,6 +154,7 @@ async fn proxy_audio_stream(
         return (StatusCode::BAD_REQUEST, "未知音源").into_response();
     };
 
+    // 优先读直链缓存
     let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
     let mut target_url = if let Some(cached) = state.cache.get(&cache_key).await {
         serde_json::from_str::<StreamPayload>(&cached).ok().map(|p| p.url)
@@ -154,6 +180,7 @@ async fn proxy_audio_stream(
         }
     }
 
+    // 按音源补齐对应官网 Referer，绕过防盗链拦截
     let referer = match source {
         MusicSource::Netease => "https://music.163.com/",
         MusicSource::Qq => "https://y.qq.com/",
@@ -161,6 +188,7 @@ async fn proxy_audio_stream(
         MusicSource::Migu => "https://h5.nf.migu.cn/",
     };
 
+    // 构造上游流请求并透传前端的 Range 头
     let fetch_upstream = |u: &str| {
         let mut req = state.engine.http_client().get(u).header("Referer", referer);
         if let Some(range) = headers.get(header::RANGE) {
@@ -169,10 +197,10 @@ async fn proxy_audio_stream(
         req.send()
     };
 
+    // 若命中缓存的旧直链失效，自动触发一次强制重解析兜底
     let mut upstream = match fetch_upstream(target_url.as_deref().unwrap_or("")).await {
         Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => r,
         _ if from_cache => {
-            // 缓存链接已失效，强制重新解析一次
             from_cache = false;
             match state.engine.resolve_stream(source, &id).await {
                 Ok((u, q, ext)) => {
@@ -197,6 +225,7 @@ async fn proxy_audio_stream(
     };
     let _ = from_cache;
 
+    // 透传核心音频响应头（Content-Type / Content-Length / Content-Range / Accept-Ranges）
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut resp_builder = Response::builder().status(status);
     for h in [
@@ -214,12 +243,14 @@ async fn proxy_audio_stream(
     }
     let _ = &mut upstream;
 
+    // 以流式 Body 直接返回，边下载边推给桌面端播放器
     let body = Body::from_stream(upstream.bytes_stream());
     resp_builder
         .body(body)
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "stream error").into_response())
 }
 
+/// 获取同步 LRC 歌词（歌词几乎不变，缓存 1 小时）
 async fn fetch_lyric(
     State(state): State<AppState>,
     Path((source_str, id)): Path<(String, String)>,
