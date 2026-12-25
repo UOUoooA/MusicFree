@@ -1,15 +1,15 @@
 /**
  * =============================================================================
- * 个人歌单管理视图组件（PlaylistView）
- * 职责：
- *   - 展示系统默认「我喜欢的音乐」及全部自建歌单；
- *   - 支持新建歌单、删除自建歌单、查看歌单曲目、点播与移出曲目；
- *   - 统一采用 MusicFree 碳黑与暖金工业声学视觉体系。
+ * 个人歌单全宽详情视图组件（PlaylistView）
+ * 设计架构：
+ *   - 左侧主导航栏已直出全部歌单，本页面不再重复嵌套歌单列表，而是专注呈现
+ *     全宽沉浸式歌单详情页：148px 大封面（支持单图与四宫格拼接）+ 歌单信息 + 大字号音频表；
+ *   - 支持一键播放全部、单曲点播、移出曲目与删除自建歌单。
  * =============================================================================
  */
 
-import { useEffect, useState } from 'react';
-import { Disc3, FolderPlus, Heart, ListMusic, Lock, Play, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Disc3, Heart, ListMusic, Lock, Play, Trash2 } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -49,6 +49,25 @@ function recordToTrack(rec: FavoriteRecord): Track {
   };
 }
 
+/** 根据音质文案映射徽标样式 */
+function qualityClass(label: string): string {
+  if (label.includes('母带')) return 'q-pill q-master';
+  if (label.includes('Hi-Res')) return 'q-pill q-hires';
+  if (label.includes('无损')) return 'q-pill q-lossless';
+  return 'q-pill q-high';
+}
+
+/** 汇总歌单总时长为自然中文描述 */
+function formatTotalDuration(tracks: Track[]): string {
+  const totalSec = Math.round(tracks.reduce((acc, t) => acc + (t.duration_ms || 0), 0) / 1000);
+  if (totalSec <= 0) return '0 分钟';
+  const mins = Math.max(1, Math.round(totalSec / 60));
+  if (mins < 60) return `${mins} 分钟`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${h} 小时 ${rem} 分钟` : `${h} 小时`;
+}
+
 export function PlaylistView({
   user,
   playlists,
@@ -61,11 +80,8 @@ export function PlaylistView({
   onNotify,
 }: PlaylistViewProps) {
   const [items, setItems] = useState<FavoriteRecord[]>([]);
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newDesc, setNewDesc] = useState('');
 
-  // 当歌单列表加载或变化时，若外部未指定则默认选中第一个（即「我喜欢的音乐」）
+  // 若外部尚未指定歌单，默认定位到首个歌单（系统默认「我喜欢的音乐」）
   useEffect(() => {
     if (!playlists.length) {
       if (selectedPlaylistId !== null) onSelectPlaylist(null);
@@ -85,57 +101,63 @@ export function PlaylistView({
       .catch(() => setItems([]));
   }, [user, selectedPlaylistId, playlists]);
 
+  const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+  const playableTracks = useMemo(() => items.map(recordToTrack), [items]);
+
+  // 自动从歌单曲目中提取去重高清封面，满 4 张渲染经典四宫格唱片封面，不足则取首张大图
+  const distinctCovers = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of playableTracks) {
+      if (t.cover_url && (t.cover_url.startsWith('http://') || t.cover_url.startsWith('https://'))) {
+        set.add(t.cover_url);
+        if (set.size >= 4) break;
+      }
+    }
+    return Array.from(set);
+  }, [playableTracks]);
+
   if (!user) {
     return (
       <div className="empty-stage">
         <div className="empty-icon">
-          <ListMusic size={24} />
+          <ListMusic size={26} />
         </div>
         <div className="empty-title">管理你的私人歌单与无损曲库</div>
         <div className="empty-desc">
-          登录后，所有歌单与曲目将按账号独立持久化至数据库（<code className="mono">tracks</code> +{' '}
-          <code className="mono">playlists</code>），支持跨设备同步与权限隔离。
+          登录后，所有歌单与曲目将按账号独立持久存储，支持跨设备同步。
         </div>
         <button className="btn-primary" onClick={onOpenAuth}>
-          登录 MusicFree ID
+          立即登录
         </button>
       </div>
     );
   }
 
-  const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
-  const playableTracks = items.map(recordToTrack);
+  if (!activePlaylist) {
+    return (
+      <div className="empty-stage">
+        <div className="empty-icon">
+          <ListMusic size={26} />
+        </div>
+        <div className="empty-title">还没有创建歌单</div>
+        <div className="empty-desc">点击左侧栏「创建的歌单」右侧 + 号即可快速新建你的第一个歌单。</div>
+      </div>
+    );
+  }
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
+  const handleDeletePlaylist = async () => {
     try {
-      const res = await api.playlists.create({ name: newName.trim(), description: newDesc.trim() });
-      setNewName('');
-      setNewDesc('');
-      setCreating(false);
+      await api.playlists.remove(activePlaylist.id);
       await onRefreshPlaylists();
-      if (res.data) onSelectPlaylist(res.data.id);
-      onNotify(`已新建歌单《${res.data?.name}》`);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : '新建歌单失败');
-    }
-  };
-
-  const handleDeletePlaylist = async (pl: PlaylistSummary) => {
-    try {
-      await api.playlists.remove(pl.id);
-      await onRefreshPlaylists();
-      onNotify(`已删除歌单《${pl.name}》`);
+      onNotify(`已删除歌单《${activePlaylist.name}》`);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '删除歌单失败');
     }
   };
 
   const handleRemoveTrack = async (trackId: string, title: string) => {
-    if (!selectedPlaylistId) return;
     try {
-      await api.playlists.removeTrack(selectedPlaylistId, trackId);
+      await api.playlists.removeTrack(activePlaylist.id, trackId);
       setItems((prev) => prev.filter((x) => x.track_id !== trackId));
       await onRefreshPlaylists();
       onNotify(`已从歌单移除《${title}》`);
@@ -145,160 +167,130 @@ export function PlaylistView({
   };
 
   return (
-    <div className="playlist-layout">
-      {/* 左侧歌单索引栏 */}
-      <div className="playlist-col">
-        <div className="playlist-col-head">
-          <span className="section-heading">
-            我的歌单 <span className="mono muted-count">{playlists.length}</span>
-          </span>
-          <button className="btn-soft" onClick={() => setCreating((v) => !v)}>
-            <FolderPlus size={13} />
-            新建
-          </button>
+    <div className="collection-page">
+      {/* 顶部大封面歌单头图区 */}
+      <section className="collection-hero">
+        <div className={`collection-artwork ${activePlaylist.is_favorite ? 'fav-art' : ''}`}>
+          {distinctCovers.length >= 4 ? (
+            <div className="artwork-collage">
+              {distinctCovers.map((url) => (
+                <img key={url} src={url} alt="" />
+              ))}
+            </div>
+          ) : distinctCovers.length > 0 ? (
+            <img src={distinctCovers[0]} alt={activePlaylist.name} />
+          ) : activePlaylist.is_favorite ? (
+            <Heart size={52} fill="currentColor" />
+          ) : (
+            <ListMusic size={50} />
+          )}
         </div>
 
-        {creating && (
-          <form className="playlist-create-box" onSubmit={handleCreate}>
-            <input
-              className="field-input"
-              style={{ height: 34 }}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="输入歌单名称..."
-              required
-            />
-            <input
-              className="field-input"
-              style={{ height: 34 }}
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
-              placeholder="简介（选填）"
-            />
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="submit" className="btn-primary" style={{ height: 32, flex: 1, justifyContent: 'center' }}>
-                确认创建
-              </button>
-              <button type="button" className="btn-soft" style={{ height: 32 }} onClick={() => setCreating(false)}>
-                取消
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div className="playlist-cards">
-          {playlists.map((pl) => (
-            <div
-              key={pl.id}
-              className={`pl-item ${pl.id === selectedPlaylistId ? 'active' : ''}`}
-              onClick={() => onSelectPlaylist(pl.id)}
-            >
-              <div className={`pl-icon ${pl.is_favorite ? 'fav' : ''}`}>
-                {pl.is_favorite ? (
-                  <Heart size={15} fill="currentColor" />
-                ) : (
-                  <ListMusic size={15} />
-                )}
-              </div>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="t-name">{pl.name}</div>
-                <div className="t-sub" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="mono">{pl.track_count} 首</span>
-                  {!pl.is_public && <Lock size={10} />}
-                </div>
-              </div>
-              {!pl.is_favorite && (
-                <button
-                  className="icon-btn"
-                  title="删除歌单"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDeletePlaylist(pl);
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 右侧歌单曲目明细 */}
-      <div className="playlist-detail">
-        {activePlaylist && (
-          <>
-            <div className="pl-detail-head">
-              <div>
-                <div className="eyebrow-tag">{activePlaylist.is_favorite ? 'SYSTEM FAVORITES' : 'CUSTOM PLAYLIST'}</div>
-                <div className="pl-detail-title">{activePlaylist.name}</div>
-                <div className="pl-detail-desc">
-                  {activePlaylist.description || '在「发现与检索」中点击任意歌曲右侧 + 号即可加入该歌单'}
-                </div>
-              </div>
-              {playableTracks.length > 0 && (
-                <button className="btn-primary" onClick={() => onPlayList(playableTracks, 0)}>
-                  <Play size={14} fill="currentColor" />
-                  播放全部
-                </button>
-              )}
-            </div>
-
-            {playableTracks.length === 0 ? (
-              <div className="empty-stage compact">
-                <Disc3 size={24} className="muted-icon" />
-                <div className="empty-desc">这个歌单目前还没有曲目，去发现页挑选几首加入吧</div>
-              </div>
-            ) : (
-              <div className="track-table">
-                <div className="track-header">
-                  <span style={{ textAlign: 'center' }}>#</span>
-                  <span />
-                  <span>曲目</span>
-                  <span>专辑</span>
-                  <span>音质</span>
-                  <span>音源</span>
-                  <span>时长</span>
-                  <span />
-                </div>
-                <div className="track-list">
-                  {playableTracks.map((t, i) => (
-                    <div
-                      key={t.id}
-                      className={`track-card ${currentTrackId === t.id ? 'active' : ''}`}
-                      onClick={() => onPlayList(playableTracks, i)}
-                    >
-                      <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
-                      <div className="cover-wrap">
-                        {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={17} className="muted-icon" />}
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="t-name">{t.title}</div>
-                        <div className="t-sub">{t.artists}</div>
-                      </div>
-                      <div className="t-album">{t.album || '—'}</div>
-                      <div>
-                        <span className="q-pill q-lossless">{t.quality_label}</span>
-                      </div>
-                      <div className="src-tag">{t.source.toUpperCase()}</div>
-                      <div className="mono track-time">{formatMs(t.duration_ms)}</div>
-                      <div className="action-cell" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          className="icon-btn"
-                          title="移出歌单"
-                          onClick={() => handleRemoveTrack(t.id, t.title)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+        <div className="collection-meta">
+          <div className="collection-kind">
+            <span>{activePlaylist.is_favorite ? '默认收藏歌单' : '自建歌单'}</span>
+            {!activePlaylist.is_public && (
+              <span className="collection-lock">
+                <Lock size={12} />
+                仅自己可见
+              </span>
             )}
-          </>
-        )}
-      </div>
+          </div>
+
+          <h1 className="collection-title">{activePlaylist.name}</h1>
+
+          <p className="collection-desc">
+            {activePlaylist.description || '点击发现页或搜索结果中任意歌曲右侧的 + 号，即可将曲目加入此歌单。'}
+          </p>
+
+          <div className="collection-stats">
+            <span className="collection-author">{user.nickname}</span>
+            <span className="dot-sep">·</span>
+            <span>共 {playableTracks.length} 首歌曲</span>
+            {playableTracks.length > 0 && (
+              <>
+                <span className="dot-sep">·</span>
+                <span>总时长 {formatTotalDuration(playableTracks)}</span>
+              </>
+            )}
+          </div>
+
+          <div className="collection-actions">
+            <button
+              className="btn-primary lg"
+              disabled={playableTracks.length === 0}
+              onClick={() => onPlayList(playableTracks, 0)}
+            >
+              <Play size={16} fill="currentColor" />
+              播放全部
+            </button>
+            {!activePlaylist.is_favorite && (
+              <button className="btn-soft lg danger-soft" onClick={handleDeletePlaylist}>
+                <Trash2 size={15} />
+                删除歌单
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 全宽大字号曲目明细列表 */}
+      {playableTracks.length === 0 ? (
+        <div className="empty-stage compact">
+          <Disc3 size={28} className="muted-icon" />
+          <div className="empty-title">歌单里还没有歌曲</div>
+          <div className="empty-desc">去「发现推荐」或顶部搜索喜欢的曲目，点击右侧 + 号即可加入歌单。</div>
+        </div>
+      ) : (
+        <div className="track-table">
+          <div className="track-header">
+            <span style={{ textAlign: 'center' }}>#</span>
+            <span />
+            <span>曲目</span>
+            <span>专辑</span>
+            <span>音质</span>
+            <span>音源</span>
+            <span>时长</span>
+            <span style={{ textAlign: 'right' }}>操作</span>
+          </div>
+          <div className="track-list">
+            {playableTracks.map((t, i) => (
+              <div
+                key={t.id}
+                className={`track-card ${currentTrackId === t.id ? 'active' : ''}`}
+                onClick={() => onPlayList(playableTracks, i)}
+              >
+                <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
+                <div className="cover-wrap">
+                  {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
+                  <div className="cover-play-overlay">
+                    <Play size={16} fill="currentColor" />
+                  </div>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="t-name">{t.title}</div>
+                  <div className="t-sub">{t.artists}</div>
+                </div>
+                <div className="t-album">{t.album || '—'}</div>
+                <div>
+                  <span className={qualityClass(t.quality_label)}>{t.quality_label}</span>
+                </div>
+                <div className="src-tag">{t.source.toUpperCase()}</div>
+                <div className="mono track-time">{formatMs(t.duration_ms)}</div>
+                <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className="icon-btn"
+                    title="移出歌单"
+                    onClick={() => handleRemoveTrack(t.id, t.title)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

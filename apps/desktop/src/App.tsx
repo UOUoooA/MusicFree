@@ -582,14 +582,14 @@ export default function App() {
     return (
       <div className="action-cell" onClick={(e) => e.stopPropagation()}>
         <button className="icon-btn" onClick={(e) => openPlaylistPicker(e, t)} title="加入歌单">
-          <Plus size={15} />
+          <Plus size={17} />
         </button>
         <button
           className={`icon-btn ${isFav ? 'faved' : ''}`}
           onClick={() => toggleFavorite(t)}
           title={isFav ? '取消收藏' : '收藏'}
         >
-          <Heart size={15} fill={isFav ? 'currentColor' : 'none'} />
+          <Heart size={17} fill={isFav ? 'currentColor' : 'none'} />
         </button>
       </div>
     );
@@ -829,12 +829,12 @@ export default function App() {
           <button
             className={`engine-strip ${tab === 'backend' ? 'active' : ''}`}
             onClick={() => setTab('backend')}
-            title="查看 Rust 后端节点与数据库状态"
+            title="查看本地后端节点与数据库状态"
           >
             <div className="es-top">
               <span className="es-status">
                 <span className={`dot-live ${health ? '' : 'off'}`} />
-                {health ? 'Rust Core' : 'Engine Offline'}
+                {health ? '音频引擎在线' : '后端服务离线'}
               </span>
               <Activity size={13} className="muted-icon" />
             </div>
@@ -1027,15 +1027,15 @@ export default function App() {
               <div className="search-stage">
                 <div className="search-stage-head">
                   <div>
-                    <div className="eyebrow-tag">FOUR-SOURCE SEARCH RESULTS</div>
-                    <h2 className="view-title">
+                    <h1 className="page-title">
                       「{activeSearchQuery || query}」
-                      <span className="mono search-total">{tracks.length} 首</span>
-                    </h2>
+                      <span className="mono search-total">共 {tracks.length} 首</span>
+                    </h1>
+                    <div className="page-subtitle">四源并发无损检索结果，可按音源自由筛选</div>
                   </div>
-                  <button className="btn-soft" onClick={() => setTab('discover')}>
-                    <ChevronLeft size={13} />
-                    返回发现画廊
+                  <button className="btn-soft lg" onClick={() => setTab('discover')}>
+                    <ChevronLeft size={15} />
+                    返回发现推荐
                   </button>
                 </div>
 
@@ -1067,20 +1067,20 @@ export default function App() {
                   })}
                   {lastLatency !== null && (
                     <div className="latency-pill">
-                      <span>{lastLatency} ms</span>
-                      {lastCacheHit && <span className="cache-hit-tag">CACHE</span>}
+                      <span>耗时 {lastLatency} ms</span>
+                      {lastCacheHit && <span className="cache-hit-tag">命中缓存</span>}
                     </div>
                   )}
                 </div>
 
                 {searching && tracks.length === 0 ? (
                   <div className="empty-stage compact">
-                    <Loader2 size={22} className="spin accent-icon" />
+                    <Loader2 size={26} className="spin accent-icon" />
                     <div className="empty-desc">正在并发检索四大音源高解析曲库...</div>
                   </div>
                 ) : tracks.length === 0 ? (
                   <div className="empty-stage compact">
-                    <Search size={22} className="muted-icon" />
+                    <Search size={26} className="muted-icon" />
                     <div className="empty-title">未找到匹配曲目</div>
                     <div className="empty-desc">尝试换个关键词或勾选更多音乐源</div>
                   </div>
@@ -1094,7 +1094,7 @@ export default function App() {
                       <span>音质</span>
                       <span>音源</span>
                       <span>时长</span>
-                      <span />
+                      <span style={{ textAlign: 'right' }}>操作</span>
                     </div>
                     <div className="track-list">
                       {tracks.map((t, i) => {
@@ -1124,10 +1124,10 @@ export default function App() {
                                   onError={(e) => (e.currentTarget.style.display = 'none')}
                                 />
                               ) : (
-                                <Disc3 size={17} className="muted-icon" />
+                                <Disc3 size={20} className="muted-icon" />
                               )}
                               <div className="cover-play-overlay">
-                                <Play size={14} fill="currentColor" />
+                                <Play size={16} fill="currentColor" />
                               </div>
                             </div>
                             <div style={{ minWidth: 0 }}>
@@ -1165,27 +1165,51 @@ export default function App() {
             )}
 
             {tab === 'favorites' && (
-              <>
-                <div className="view-heading-row" style={{ marginBottom: 16 }}>
-                  <div>
-                    <div className="eyebrow-tag">{user ? 'CLOUD SYNCED FAVORITES' : 'LOCAL FAVORITES'}</div>
-                    <h2 className="view-title">我的收藏</h2>
+              <div className="collection-page">
+                <section className="collection-hero">
+                  <div className="collection-artwork fav-art">
+                    {favoriteTracks[0]?.cover_url ? (
+                      <img src={favoriteTracks[0].cover_url} alt="我的收藏" />
+                    ) : (
+                      <Heart size={52} fill="currentColor" />
+                    )}
                   </div>
-                  {favoriteTracks.length > 0 && (
-                    <button className="btn-primary" onClick={() => playTrackList(favoriteTracks, 0)}>
-                      <Play size={14} fill="currentColor" />
-                      播放全部
-                    </button>
-                  )}
-                </div>
+
+                  <div className="collection-meta">
+                    <div className="collection-kind">
+                      <span>{user ? '云端同步收藏' : '本地收藏曲库'}</span>
+                    </div>
+                    <h1 className="collection-title">我的收藏</h1>
+                    <p className="collection-desc">
+                      {user
+                        ? '已与你的账号默认「我喜欢的音乐」实时同步，跨设备畅听无损曲目。'
+                        : '当前以游客模式保存在本机数据库，登录后可开启多端同步与个人歌单管理。'}
+                    </p>
+                    <div className="collection-stats">
+                      <span>{user ? user.nickname : '本地听众'}</span>
+                      <span className="dot-sep">·</span>
+                      <span>共 {favoriteTracks.length} 首歌曲</span>
+                    </div>
+                    <div className="collection-actions">
+                      <button
+                        className="btn-primary lg"
+                        disabled={favoriteTracks.length === 0}
+                        onClick={() => playTrackList(favoriteTracks, 0)}
+                      >
+                        <Play size={16} fill="currentColor" />
+                        播放全部
+                      </button>
+                    </div>
+                  </div>
+                </section>
 
                 {favoriteTracks.length === 0 ? (
-                  <div className="empty-stage">
+                  <div className="empty-stage compact">
                     <div className="empty-icon">
-                      <Heart size={22} />
+                      <Heart size={24} />
                     </div>
-                    <div className="empty-title">收藏曲库为空</div>
-                    <div className="empty-desc">点击任意曲目右侧爱心，即可持久保存到你的专属数据库</div>
+                    <div className="empty-title">收藏曲库还是空的</div>
+                    <div className="empty-desc">点击任意曲目右侧爱心，即可持久保存到你的专属曲库。</div>
                   </div>
                 ) : (
                   <div className="track-table">
@@ -1197,7 +1221,7 @@ export default function App() {
                       <span>音质</span>
                       <span>音源</span>
                       <span>时长</span>
-                      <span />
+                      <span style={{ textAlign: 'right' }}>操作</span>
                     </div>
                     <div className="track-list">
                       {favoriteTracks.map((t, i) => {
@@ -1210,7 +1234,10 @@ export default function App() {
                           >
                             <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
                             <div className="cover-wrap">
-                              {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={17} className="muted-icon" />}
+                              {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
+                              <div className="cover-play-overlay">
+                                <Play size={16} fill="currentColor" />
+                              </div>
                             </div>
                             <div style={{ minWidth: 0 }}>
                               <div className="t-name">{t.title}</div>
@@ -1229,7 +1256,7 @@ export default function App() {
                     </div>
                   </div>
                 )}
-              </>
+              </div>
             )}
 
             {tab === 'history' && (
@@ -1284,15 +1311,12 @@ export default function App() {
 
             {tab === 'ai' && (
               <div className="panel-card">
-                <div className="eyebrow-tag">AI SEMANTIC CURATOR</div>
                 <div className="panel-title">
-                  <Sparkles size={16} className="accent-icon" />
+                  <Sparkles size={19} className="accent-icon" />
                   AI 语义策展与点歌引擎
                 </div>
                 <div className="panel-desc">
-                  调用后端 <code className="mono">POST /api/v1/ai/recommend</code>。在根目录{' '}
-                  <code className="mono">.env</code> 填入 <code className="mono">LLM_BASE_URL</code> 与{' '}
-                  <code className="mono">LLM_API_KEY</code> 即可直连大模型。
+                  输入当下的心情、场景或音乐风格，由后端智能解析推荐关键词并一键拉起无损检索。
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input
@@ -1300,20 +1324,20 @@ export default function App() {
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && runAiRecommend()}
-                    placeholder="例如：深夜写 Rust 后端，想要冷静极简、克制有质感的纯音乐..."
+                    placeholder="例如：深夜写代码，想要冷静极简、克制有质感的纯音乐..."
                   />
-                  <button className="btn-primary" onClick={runAiRecommend} disabled={aiLoading}>
+                  <button className="btn-primary lg" onClick={runAiRecommend} disabled={aiLoading}>
                     {aiLoading ? '推理中...' : '生成策展'}
                   </button>
                 </div>
                 {aiResult && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 6 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 6 }}>
                     <div className="panel-desc" style={{ color: 'var(--text)' }}>
                       {aiResult.summary}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {aiResult.keywords.map((kw) => (
-                        <button key={kw} className="btn-soft" onClick={() => doSearch(kw)}>
+                        <button key={kw} className="btn-soft lg" onClick={() => doSearch(kw)}>
                           检索「{kw}」
                         </button>
                       ))}
@@ -1325,13 +1349,12 @@ export default function App() {
 
             {tab === 'backend' && (
               <div className="panel-card">
-                <div className="eyebrow-tag">BACKEND TELEMETRY & ENDPOINT</div>
                 <div className="panel-title">
-                  <Server size={16} className="accent-icon" />
-                  Rust 后端节点与云端切换
+                  <Server size={19} className="accent-icon" />
+                  后端节点与云端切换
                 </div>
                 <div className="panel-desc">
-                  支持本地单机 SQLite 与云服务器 PostgreSQL + Redis 集群地址一键热切换。
+                  支持本地单机数据库与云服务器集群地址一键热切换，切换后立即生效。
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input
@@ -1341,7 +1364,7 @@ export default function App() {
                     placeholder="http://127.0.0.1:3080"
                   />
                   <button
-                    className="btn-primary"
+                    className="btn-primary lg"
                     onClick={() => {
                       setServerBaseUrl(serverInput);
                       refreshSystem();
@@ -1354,23 +1377,23 @@ export default function App() {
                 </div>
                 <div className="telemetry-box">
                   <div className="pulse-kv">
-                    <span>Service</span>
-                    <b>{health?.service ?? 'offline'}</b>
+                    <span>服务状态</span>
+                    <b>{health ? `${health.service}（运行中）` : '未连接'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>Database Driver</span>
+                    <span>数据库引擎</span>
                     <b>{health?.db_driver ?? '--'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>Cache Backend</span>
+                    <span>缓存服务</span>
                     <b>{health?.cache_backend ?? '--'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>Uptime</span>
-                    <b>{health ? `${health.uptime_secs}s` : '--'}</b>
+                    <span>持续运行时间</span>
+                    <b>{health ? `${health.uptime_secs} 秒` : '--'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>Endpoint</span>
+                    <span>当前连接地址</span>
                     <b>{getServerBaseUrl()}</b>
                   </div>
                 </div>
@@ -1466,7 +1489,7 @@ export default function App() {
             <div style={{ minWidth: 0 }}>
               <div className="t-name">{currentTrack?.title || '等待选择曲目'}</div>
               <div className="t-sub">
-                {currentTrack ? currentTrack.artists : 'MusicFree Mastering Engine'}
+                {currentTrack ? currentTrack.artists : '无损音频引擎已就绪'}
               </div>
             </div>
           </div>
