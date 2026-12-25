@@ -24,7 +24,9 @@ import { formatMs } from '../lib/lrc';
 interface PlaylistViewProps {
   user: UserProfile | null;
   playlists: PlaylistSummary[];
+  selectedPlaylistId: string | null;
   currentTrackId?: string;
+  onSelectPlaylist: (id: string | null) => void;
   onRefreshPlaylists: () => Promise<void>;
   onPlayList: (tracks: Track[], index: number) => void;
   onOpenAuth: () => void;
@@ -50,37 +52,38 @@ function recordToTrack(rec: FavoriteRecord): Track {
 export function PlaylistView({
   user,
   playlists,
+  selectedPlaylistId,
   currentTrackId,
+  onSelectPlaylist,
   onRefreshPlaylists,
   onPlayList,
   onOpenAuth,
   onNotify,
 }: PlaylistViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [items, setItems] = useState<FavoriteRecord[]>([]);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
 
-  // 当歌单列表加载或变化时，默认选中第一个（即「我喜欢的音乐」）
+  // 当歌单列表加载或变化时，若外部未指定则默认选中第一个（即「我喜欢的音乐」）
   useEffect(() => {
     if (!playlists.length) {
-      setSelectedId(null);
+      if (selectedPlaylistId !== null) onSelectPlaylist(null);
       setItems([]);
       return;
     }
-    if (!selectedId || !playlists.some((p) => p.id === selectedId)) {
-      setSelectedId(playlists[0].id);
+    if (!selectedPlaylistId || !playlists.some((p) => p.id === selectedPlaylistId)) {
+      onSelectPlaylist(playlists[0].id);
     }
-  }, [playlists, selectedId]);
+  }, [playlists, selectedPlaylistId, onSelectPlaylist]);
 
   useEffect(() => {
-    if (!user || !selectedId) return;
+    if (!user || !selectedPlaylistId) return;
     api.playlists
-      .tracks(selectedId)
+      .tracks(selectedPlaylistId)
       .then((res) => setItems(res.data || []))
       .catch(() => setItems([]));
-  }, [user, selectedId, playlists]);
+  }, [user, selectedPlaylistId, playlists]);
 
   if (!user) {
     return (
@@ -100,7 +103,7 @@ export function PlaylistView({
     );
   }
 
-  const activePlaylist = playlists.find((p) => p.id === selectedId) || null;
+  const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
   const playableTracks = items.map(recordToTrack);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -112,7 +115,7 @@ export function PlaylistView({
       setNewDesc('');
       setCreating(false);
       await onRefreshPlaylists();
-      if (res.data) setSelectedId(res.data.id);
+      if (res.data) onSelectPlaylist(res.data.id);
       onNotify(`已新建歌单《${res.data?.name}》`);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '新建歌单失败');
@@ -130,9 +133,9 @@ export function PlaylistView({
   };
 
   const handleRemoveTrack = async (trackId: string, title: string) => {
-    if (!selectedId) return;
+    if (!selectedPlaylistId) return;
     try {
-      await api.playlists.removeTrack(selectedId, trackId);
+      await api.playlists.removeTrack(selectedPlaylistId, trackId);
       setItems((prev) => prev.filter((x) => x.track_id !== trackId));
       await onRefreshPlaylists();
       onNotify(`已从歌单移除《${title}》`);
@@ -187,8 +190,8 @@ export function PlaylistView({
           {playlists.map((pl) => (
             <div
               key={pl.id}
-              className={`pl-item ${pl.id === selectedId ? 'active' : ''}`}
-              onClick={() => setSelectedId(pl.id)}
+              className={`pl-item ${pl.id === selectedPlaylistId ? 'active' : ''}`}
+              onClick={() => onSelectPlaylist(pl.id)}
             >
               <div className={`pl-icon ${pl.is_favorite ? 'fav' : ''}`}>
                 {pl.is_favorite ? (

@@ -18,23 +18,48 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use musicfree_types::{ApiResponse, LyricPayload, MusicSource, SearchResult, SourceInfo};
+use musicfree_types::{
+    ApiResponse, DiscoverPayload, LyricPayload, MusicSource, SearchResult, SourceInfo,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::middleware::auth::OptionalAuthUser;
 use crate::middleware::rate_limit::{check_rate_limit, resolve_subject};
 use crate::middleware::request_id::RequestId;
+use crate::services::discover_service;
 use crate::state::AppState;
 
 /// 挂载音乐模块全部子路由
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/sources", get(list_sources))
+        .route("/discover", get(discover_feed))
         .route("/search", get(search_tracks))
         .route("/stream/{source}/{id}", get(resolve_stream))
         .route("/play/{source}/{id}", get(proxy_audio_stream))
         .route("/lyric/{source}/{id}", get(fetch_lyric))
+}
+
+/// 发现页查询参数：`?batch=0` 支持前端点击「换一批」轮换精选歌单墙
+#[derive(Debug, Deserialize)]
+struct DiscoverParams {
+    batch: Option<u8>,
+}
+
+/// 获取首页三层真实唱片画廊（30 分钟 Redis/Moka 缓存，首屏毫秒级响应）
+async fn discover_feed(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    Query(params): Query<DiscoverParams>,
+) -> Json<ApiResponse<DiscoverPayload>> {
+    let start = Instant::now();
+    let (payload, cache_hit) =
+        discover_service::get_discover_feed(&state, params.batch.unwrap_or(0)).await;
+    Json(
+        ApiResponse::ok(payload, start.elapsed().as_millis() as u64, cache_hit)
+            .with_request_id(req_id.0),
+    )
 }
 
 /// 返回后端支持的所有音源列表

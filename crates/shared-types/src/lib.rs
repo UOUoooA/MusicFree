@@ -258,6 +258,40 @@ pub struct ListeningStats {
     pub top_artists: Vec<TopArtistStat>,
 }
 
+/// 发现页首排：竖版高清氛围主题推荐卡（带真实专辑封面与可直接播放的曲目池）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverHeroCard {
+    pub id: String,
+    pub badge: String,
+    pub title: String,
+    pub subtitle: String,
+    pub query: String,
+    pub cover_url: Option<String>,
+    pub accent: String,
+    pub tracks: Vec<Track>,
+}
+
+/// 发现页第二排：1:1 高清唱片歌单墙条目
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverAlbumShelf {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub tag: String,
+    pub query: String,
+    pub cover_url: Option<String>,
+    pub tracks: Vec<Track>,
+}
+
+/// 发现页全量聚合载荷（首排海报卡 + 中排唱片墙 + 下排高密度速听单曲）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverPayload {
+    pub batch: u8,
+    pub hero_cards: Vec<DiscoverHeroCard>,
+    pub shelves: Vec<DiscoverAlbumShelf>,
+    pub quick_picks: Vec<Track>,
+}
+
 /// 统一 REST API 响应信封（全站所有 JSON 接口必须遵守）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse<T> {

@@ -46,6 +46,37 @@ export interface SearchResult {
   source_stats: SourceSearchStat[];
 }
 
+/** 发现页首排：竖版高清氛围主题卡 */
+export interface DiscoverHeroCard {
+  id: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  query: string;
+  cover_url?: string | null;
+  accent: string;
+  tracks: Track[];
+}
+
+/** 发现页第二排：1:1 高清唱片墙条目 */
+export interface DiscoverAlbumShelf {
+  id: string;
+  title: string;
+  subtitle: string;
+  tag: string;
+  query: string;
+  cover_url?: string | null;
+  tracks: Track[];
+}
+
+/** 发现页三层画廊全量返回 */
+export interface DiscoverPayload {
+  batch: number;
+  hero_cards: DiscoverHeroCard[];
+  shelves: DiscoverAlbumShelf[];
+  quick_picks: Track[];
+}
+
 /** 收藏或歌单内曲目记录 */
 export interface FavoriteRecord {
   track_id: string;
@@ -325,6 +356,9 @@ function toTrackPayload(track: Track) {
 export const api = {
   /** 后端健康检查与数据库/缓存驱动遥测 */
   health: () => request<HealthStatus>('/api/v1/health'),
+
+  /** 获取发现页三层真实高清唱片画廊（batch 支持 0/1/2 换一批轮换） */
+  discover: (batch = 0) => request<DiscoverPayload>(`/api/v1/music/discover?batch=${batch}`),
 
   /** 四源异步并发搜索 */
   search: (q: string, sources: MusicSource[], signal?: AbortSignal) => {
