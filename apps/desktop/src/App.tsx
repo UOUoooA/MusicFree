@@ -1,22 +1,22 @@
 /**
  * =============================================================================
  * MusicFree Desktop 主应用入口组件（App.tsx）
- * 核心职责：
- *   1. 原生无边框桌面标题栏：左侧品牌、居中搜索框 + `<` 返回发现按钮、右上角头像与悬浮账号面板；
- *   2. 充实的左侧音乐导航栏：主导航 + 分隔线直出「我的歌单 +」一键新建与点选；
- *   3. 发现页与搜索页清晰分离：首页默认呈现三层真实高清唱片画廊，检索时切入四源筛选音频表；
- *   4. 全宽精密 Hi-Fi 底部播放台：支持列表循环/单曲循环/随机播放、音质微标、快捷进歌单与右侧滑出播放队列抽屉；
- *   5. 账号双 Token 无感刷新 + 精准播放历史自动埋点上报。
+ * 核心设计原则（纯粹听歌体验 + 高级纯净单色暗黑）：
+ *   1. 通顶左侧栏：清晰划分为「发现 / AI 推荐 / 歌词」「我的音乐（我喜欢的音乐、最近播放）」
+ *      与「创建的歌单（仅展示自建歌单，彻底消除重复入口）」，移除左下角开发者监控卡片；
+ *   2. 顶部舒展导航栏：左对齐 `<` 返回与搜索框，右上角圆形头像 + 悬浮个人名片（节点设置收于此）；
+ *   3. 列表与主舞台回归绝对纯净深碳灰底色，彻底消除全屏浑浊雾霾，仅在歌单头图做局部柔光溶底；
+ *   4. 全宽精密播放控制台：循环/单曲/随机切换、音质微标、快捷进歌单与右侧滑出播放队列抽屉。
  * =============================================================================
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertCircle,
   BarChart3,
   ChevronDown,
   ChevronLeft,
+  Clock3,
   Compass,
   Disc3,
   Heart,
@@ -67,13 +67,13 @@ import {
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
 
-/** 主舞台视图标签联合类型（发现画廊与搜索结果彻底分离） */
+/** 主舞台视图标签联合类型 */
 type Tab = 'discover' | 'search' | 'playlists' | 'favorites' | 'history' | 'lyrics' | 'ai' | 'backend';
 
 /** 播放器循环与随机模式 */
 type PlayMode = 'loop' | 'single' | 'shuffle';
 
-/** 后端并发聚合的四大音源定义 */
+/** 支持的音源筛选定义 */
 const ALL_SOURCES: { id: MusicSource; label: string }[] = [
   { id: 'netease', label: '网易云' },
   { id: 'qq', label: 'QQ 音乐' },
@@ -91,6 +91,24 @@ interface PlaySession {
   reported: boolean;
 }
 
+/** 音质内联纤细描边标签样式 */
+function qualityInlineClass(label: string): string {
+  if (label.includes('母带') || label.includes('Hi-Res')) return 'q-tag hi';
+  if (label.includes('无损')) return 'q-tag sq';
+  return 'q-tag';
+}
+
+/** 汇总歌单总时长 */
+function formatTotalDuration(tracks: Track[]): string {
+  const totalSec = Math.round(tracks.reduce((acc, t) => acc + (t.duration_ms || 0), 0) / 1000);
+  if (totalSec <= 0) return '';
+  const mins = Math.max(1, Math.round(totalSec / 60));
+  if (mins < 60) return `${mins} 分钟`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${h} 小时 ${rem} 分钟` : `${h} 小时`;
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('discover');
   const [query, setQuery] = useState('');
@@ -99,15 +117,13 @@ export default function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [sourceStats, setSourceStats] = useState<SourceSearchStat[]>([]);
   const [searching, setSearching] = useState(false);
-  const [lastLatency, setLastLatency] = useState<number | null>(null);
-  const [lastCacheHit, setLastCacheHit] = useState(false);
 
   // 发现页真实三层唱片画廊数据与「换一批」批次索引
   const [discoverData, setDiscoverData] = useState<DiscoverPayload | null>(null);
   const [discoverBatch, setDiscoverBatch] = useState(0);
   const [discoverLoading, setDiscoverLoading] = useState(false);
 
-  // 账号、右上角悬浮菜单、歌单直出、通用「加入歌单」选择器与后端遥测
+  // 账号、右上角悬浮菜单、歌单直出与通用「添加到歌单」选择器
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -141,7 +157,7 @@ export default function App() {
   const [volume, setVolume] = useState(0.85);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
 
-  // AI 策展状态
+  // AI 推荐状态
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<AiRecommendData | null>(null);
@@ -149,6 +165,9 @@ export default function App() {
   const currentTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
   const favIdSet = useMemo(() => new Set(favorites.map((f) => f.track_id)), [favorites]);
   const activeLyricIdx = useMemo(() => findActiveLyricIndex(lyrics, currentTime), [lyrics, currentTime]);
+
+  // 仅自建歌单（排除系统默认「我喜欢的音乐」，避免与「我的音乐 → 我喜欢的音乐」重复）
+  const customPlaylists = useMemo(() => playlists.filter((p) => !p.is_favorite), [playlists]);
 
   useEffect(() => {
     userRef.current = user;
@@ -174,7 +193,7 @@ export default function App() {
     else await win.close();
   };
 
-  /** 拉取发现页真实高清唱片画廊（命中缓存 <1ms） */
+  /** 拉取发现页真实高清唱片画廊 */
   const loadDiscover = useCallback(async (batch: number) => {
     setDiscoverLoading(true);
     try {
@@ -220,7 +239,7 @@ export default function App() {
     }
   }, []);
 
-  /** 启动时恢复登录态、加载发现页三层唱片画廊，并定时心跳轮询 */
+  /** 启动时恢复登录态、加载发现页三层唱片画廊并定时心跳 */
   useEffect(() => {
     setOnAuthExpired(() => {
       setUser(null);
@@ -250,7 +269,7 @@ export default function App() {
     };
   }, [refreshSystem, loadDiscover, showToast]);
 
-  /** 登录用户变化时，重新同步个人歌单与收藏库 */
+  /** 登录用户变化时同步歌单与收藏库 */
   useEffect(() => {
     if (user) {
       refreshUserPlaylists();
@@ -261,7 +280,7 @@ export default function App() {
     }
   }, [user, refreshUserPlaylists, refreshSystem]);
 
-  /** 点击页面空白处时自动收起右上角账号菜单 */
+  /** 点击页面空白处收起右上角账号菜单 */
   useEffect(() => {
     if (!accountMenuOpen) return;
     const onGlobalClick = () => setAccountMenuOpen(false);
@@ -269,7 +288,7 @@ export default function App() {
     return () => window.removeEventListener('click', onGlobalClick);
   }, [accountMenuOpen]);
 
-  /** 全局桌面快捷键（Ctrl+K 搜索，Space 播放/暂停，Esc 关闭浮层） */
+  /** 全局快捷键（Ctrl+K 搜索，Space 播放/暂停，Esc 关闭浮层） */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -307,7 +326,7 @@ export default function App() {
     }
   }, [activeLyricIdx, tab]);
 
-  /** 冲刷并上报当前曲目的播放历史（听满 5 秒或自然播完至少 3 秒） */
+  /** 冲刷并上报当前曲目的播放历史 */
   const flushPlayHistory = useCallback((isTrackEnded = false) => {
     const session = playSessionRef.current;
     if (!session || session.reported || !userRef.current) return;
@@ -330,7 +349,7 @@ export default function App() {
       });
   }, []);
 
-  /** 四源异步并发检索（自动切入独立的 search 结果视图） */
+  /** 并发检索并切入搜索结果页 */
   const doSearch = async (kw?: string, overrideSources?: MusicSource[]) => {
     const target = (kw ?? query).trim();
     const sourcesToUse = overrideSources ?? selectedSources;
@@ -341,17 +360,15 @@ export default function App() {
     setSearching(true);
     try {
       const res = await api.search(target, sourcesToUse);
-      setLastLatency(res.latency_ms);
-      setLastCacheHit(res.cache_hit);
       if (res.code === 0 && res.data) {
         setTracks(res.data.tracks);
         setSourceStats(res.data.source_stats);
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        showToast(`[${err.code}] ${err.message}`);
+        showToast(err.message);
       } else {
-        showToast('无法连接 Rust 后端，请确认 musicfree-server 已启动');
+        showToast('暂时无法连接音乐服务，请稍后重试');
       }
     } finally {
       setSearching(false);
@@ -365,7 +382,7 @@ export default function App() {
     loadDiscover(nextBatch);
   };
 
-  /** 切歌并开始播放指定列表的第 idx 首曲目 */
+  /** 切歌并开始播放 */
   const playTrackList = async (list: Track[], idx: number) => {
     const target = list[idx];
     if (!target) return;
@@ -405,7 +422,7 @@ export default function App() {
     else audio.pause();
   };
 
-  /** 遵循当前播放模式（列表循环 / 单曲循环 / 随机播放）切歌 */
+  /** 按当前播放模式切歌 */
   const playNext = (delta: number, isAutoEnd = false) => {
     if (!playlist.length) return;
     if (isAutoEnd && playMode === 'single') {
@@ -441,15 +458,15 @@ export default function App() {
     });
   };
 
-  /** 收藏 / 取消收藏 */
+  /** 喜欢 / 取消喜欢 */
   const toggleFavorite = async (track: Track) => {
     try {
       if (favIdSet.has(track.id)) {
         await api.removeFavorite(track.id);
-        showToast(`已移出收藏：${track.title}`);
+        showToast(`已移出我喜欢的音乐：${track.title}`);
       } else {
         await api.addFavorite(track);
-        showToast(user ? `已加入「我喜欢的音乐」：${track.title}` : `已收藏至本地库：${track.title}`);
+        showToast(`已添加到我喜欢的音乐：${track.title}`);
       }
       if (user) {
         await refreshUserPlaylists();
@@ -458,11 +475,11 @@ export default function App() {
         if (f.code === 0 && f.data) setFavorites(f.data);
       }
     } catch (err) {
-      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : '收藏操作失败，请检查后端连接');
+      showToast(err instanceof ApiError ? err.message : '操作失败，请稍后重试');
     }
   };
 
-  /** 打开全站通用的「选择歌单」轻浮层（支持发现页/搜索页/收藏页/底栏） */
+  /** 打开全站通用的「添加到歌单」轻浮层 */
   const openPlaylistPicker = (e: React.MouseEvent, track: Track) => {
     e.stopPropagation();
     setAccountMenuOpen(false);
@@ -482,7 +499,7 @@ export default function App() {
       await refreshUserPlaylists();
       showToast(`已将《${track.title}》加入歌单《${pl.name}》`);
     } catch (err) {
-      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : '加入歌单失败');
+      showToast(err instanceof ApiError ? err.message : '加入歌单失败');
     }
   };
 
@@ -506,18 +523,18 @@ export default function App() {
     }
   };
 
-  /** 安全登出（支持单设备或全部设备吊销） */
+  /** 安全登出 */
   const handleLogout = async (allDevices = false) => {
     setAccountMenuOpen(false);
     flushPlayHistory(false);
     try {
       await api.auth.logout(allDevices);
     } catch {
-      /* 即使网络波动也清空本地凭据 */
+      /* 忽略网络异常 */
     }
     setUser(null);
     setPlaylists([]);
-    showToast(allDevices ? '已退出所有设备并吊销云端会话' : '已安全退出当前设备');
+    showToast(allDevices ? '已退出所有设备' : '已退出登录');
   };
 
   const seekByClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -534,7 +551,7 @@ export default function App() {
     setVolume(ratio);
   };
 
-  /** 调用 AI 语义策展接口 */
+  /** 调用 AI 语义推荐接口 */
   const runAiRecommend = async () => {
     if (!aiPrompt.trim()) return;
     setAiLoading(true);
@@ -542,17 +559,10 @@ export default function App() {
       const res = await api.aiRecommend(aiPrompt);
       if (res.code === 0 && res.data) setAiResult(res.data);
     } catch (err) {
-      showToast(err instanceof ApiError ? `[${err.code}] ${err.message}` : 'AI 策展接口暂不可达');
+      showToast(err instanceof ApiError ? err.message : 'AI 推荐暂不可用');
     } finally {
       setAiLoading(false);
     }
-  };
-
-  const qualityClass = (label: string) => {
-    if (label.includes('母带')) return 'q-pill q-master';
-    if (label.includes('Hi-Res')) return 'q-pill q-hires';
-    if (label.includes('无损')) return 'q-pill q-lossless';
-    return 'q-pill q-high';
   };
 
   const favoriteTracks: Track[] = useMemo(
@@ -573,10 +583,23 @@ export default function App() {
     [favorites],
   );
 
+  // 「我喜欢的音乐」头图拼接封面
+  const favCovers = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of favoriteTracks) {
+      if (t.cover_url && (t.cover_url.startsWith('http://') || t.cover_url.startsWith('https://'))) {
+        set.add(t.cover_url);
+        if (set.size >= 4) break;
+      }
+    }
+    return Array.from(set);
+  }, [favoriteTracks]);
+
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const userInitial = user ? (user.nickname || user.username).slice(0, 1).toUpperCase() : '';
+  const favTotalDur = formatTotalDuration(favoriteTracks);
 
-  /** 渲染曲目行右侧的「加入歌单 + 收藏」操作区 */
+  /** 渲染曲目行右侧的「加入歌单 + 喜欢」双操作按钮 */
   const renderTrackActions = (t: Track) => {
     const isFav = favIdSet.has(t.id);
     return (
@@ -587,7 +610,7 @@ export default function App() {
         <button
           className={`icon-btn ${isFav ? 'faved' : ''}`}
           onClick={() => toggleFavorite(t)}
-          title={isFav ? '取消收藏' : '收藏'}
+          title={isFav ? '取消喜欢' : '喜欢'}
         >
           <Heart size={17} fill={isFav ? 'currentColor' : 'none'} />
         </button>
@@ -597,16 +620,6 @@ export default function App() {
 
   return (
     <div className="desktop-frame">
-      {/* 极克制的封面氛围漫反射（仅在播放时以极低饱和映衬空间） */}
-      <div className="ambient-layer" />
-      <div
-        className="ambient-cover-blur"
-        style={{
-          backgroundImage: currentTrack?.cover_url ? `url(${currentTrack.cover_url})` : 'none',
-          opacity: currentTrack?.cover_url ? 0.14 : 0,
-        }}
-      />
-
       <audio
         ref={audioRef}
         onPlay={() => {
@@ -632,21 +645,19 @@ export default function App() {
           setBuffering(false);
           setPlaying(false);
           if (currentTrack) {
-            showToast(
-              `《${currentTrack.title}》(${currentTrack.source.toUpperCase()}) 暂无可用直链，建议切换其他音源版本`,
-            );
+            showToast(`《${currentTrack.title}》暂时无法播放，建议切换其他版本`);
           }
         }}
       />
 
       {toast && (
         <div className="toast">
-          <AlertCircle size={14} className="accent-icon" />
+          <AlertCircle size={15} className="muted-icon" />
           <span>{toast}</span>
         </div>
       )}
 
-      {/* 登录 / 注册弹窗（含记住密码） */}
+      {/* 登录 / 注册弹窗 */}
       <AuthModal
         open={authOpen}
         onClose={() => setAuthOpen(false)}
@@ -656,23 +667,23 @@ export default function App() {
         }}
       />
 
-      {/* 全站通用的「添加到歌单」精密选择器弹窗（不惧任何容器裁切） */}
+      {/* 全站通用的「添加到歌单」轻浮层 */}
       {pickerTrack && (
         <div className="modal-backdrop" onClick={() => setPickerTrack(null)}>
           <div className="picker-modal" onClick={(e) => e.stopPropagation()}>
             <div className="picker-head">
               <span className="section-heading">添加到歌单</span>
               <button className="icon-btn" onClick={() => setPickerTrack(null)}>
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
 
             <div className="picker-track-preview">
-              <div className="cover-wrap" style={{ width: 38, height: 38 }}>
+              <div className="cover-wrap" style={{ width: 42, height: 42 }}>
                 {pickerTrack.cover_url ? (
                   <img src={pickerTrack.cover_url} alt="" />
                 ) : (
-                  <Disc3 size={16} className="muted-icon" />
+                  <Disc3 size={18} className="muted-icon" />
                 )}
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -684,7 +695,7 @@ export default function App() {
             <div className="picker-list">
               {playlists.length === 0 ? (
                 <div className="empty-desc" style={{ padding: '14px 4px', textAlign: 'center' }}>
-                  暂无歌单，可先在左侧栏点击 + 号创建
+                  暂无歌单，可先在左侧点击 + 号新建
                 </div>
               ) : (
                 playlists.map((pl) => (
@@ -694,11 +705,11 @@ export default function App() {
                     onClick={() => handleAddToPlaylist(pl, pickerTrack)}
                   >
                     <div className={`pl-icon sm ${pl.is_favorite ? 'fav' : ''}`}>
-                      {pl.is_favorite ? <Heart size={13} fill="currentColor" /> : <ListMusic size={13} />}
+                      {pl.is_favorite ? <Heart size={14} fill="currentColor" /> : <ListMusic size={14} />}
                     </div>
                     <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
                       <div className="t-name">{pl.name}</div>
-                      <div className="t-sub mono">{pl.track_count} 首曲目</div>
+                      <div className="t-sub">{pl.track_count} 首歌曲</div>
                     </div>
                   </button>
                 ))
@@ -708,20 +719,14 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= 1. 主体双栏（通顶左侧栏 + 右侧无压抑顶栏与主舞台） ================= */}
+      {/* ================= 1. 主体双栏（通顶左侧栏 + 纯净护眼主舞台） ================= */}
       <div className="workspace">
         <aside className="rail">
-          {/* 左侧通顶品牌区：定制 32px 暖金声波黑胶 SVG 徽标 + 18px 几何字标 */}
+          {/* 左侧通顶品牌区：纯白金属质地 32px 声波徽标 + 19px 干净字标 */}
           <div className="rail-brand" data-tauri-drag-region>
             <div className="brand-emblem" onClick={() => setTab('discover')} title="MusicFree">
               <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                <defs>
-                  <linearGradient id="mfGold" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#f3c567" />
-                    <stop offset="100%" stopColor="#c98b24" />
-                  </linearGradient>
-                </defs>
-                <rect width="32" height="32" rx="9" fill="url(#mfGold)" />
+                <rect width="32" height="32" rx="9" fill="#f4f4f6" />
                 <rect x="7.5" y="13.5" width="3" height="9" rx="1.5" fill="#111115" />
                 <rect x="12.5" y="8.5" width="3" height="15" rx="1.5" fill="#111115" />
                 <rect x="17.5" y="11" width="3" height="12.5" rx="1.5" fill="#111115" />
@@ -734,39 +739,55 @@ export default function App() {
           </div>
 
           <div className="rail-scroll">
+            {/* 核心探索导航 */}
             <nav className="rail-nav">
               <button
                 className={`rail-btn ${tab === 'discover' || tab === 'search' ? 'active' : ''}`}
                 onClick={() => setTab('discover')}
               >
                 <Compass size={18} strokeWidth={1.9} />
-                <span>发现推荐</span>
-              </button>
-              <button className={`rail-btn ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
-                <Heart size={18} strokeWidth={1.9} />
-                <span>我的收藏</span>
-                <span className="rail-pill">{favorites.length}</span>
-              </button>
-              <button className={`rail-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-                <BarChart3 size={18} strokeWidth={1.9} />
-                <span>听歌洞察</span>
+                <span>发现</span>
               </button>
               <button className={`rail-btn ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
                 <Sparkles size={18} strokeWidth={1.9} />
-                <span>AI 策展室</span>
+                <span>AI 推荐</span>
               </button>
               <button className={`rail-btn ${tab === 'lyrics' ? 'active' : ''}`} onClick={() => setTab('lyrics')}>
                 <Disc3 size={18} strokeWidth={1.9} />
-                <span>沉浸剧场</span>
+                <span>歌词</span>
               </button>
             </nav>
 
             <div className="rail-divider" />
 
-            {/* 左侧直出个人歌单资产区 */}
+            {/* 我的音乐（唯一「我喜欢的音乐」入口 + 最近播放） */}
+            <div className="rail-section-label">我的</div>
+            <nav className="rail-nav">
+              <button
+                className={`rail-btn ${tab === 'favorites' ? 'active' : ''}`}
+                onClick={() => setTab('favorites')}
+              >
+                <Heart
+                  size={18}
+                  strokeWidth={1.9}
+                  className={tab === 'favorites' ? 'rose-icon' : ''}
+                  fill={tab === 'favorites' ? 'currentColor' : 'none'}
+                />
+                <span>我喜欢的音乐</span>
+                {favorites.length > 0 && <span className="rail-pill">{favorites.length}</span>}
+              </button>
+              <button className={`rail-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
+                <Clock3 size={18} strokeWidth={1.9} />
+                <span>最近播放</span>
+              </button>
+            </nav>
+
+            <div className="rail-divider" />
+
+            {/* 创建的歌单（仅列出用户自建歌单，彻底消灭重复） */}
             <div className="rail-pl-header">
               <span className="rail-section-label" style={{ padding: 0 }}>
-                创建的歌单 {user ? `${playlists.length}` : ''}
+                创建的歌单 {user ? `${customPlaylists.length}` : ''}
               </span>
               <button
                 className="rail-add-btn"
@@ -796,70 +817,56 @@ export default function App() {
             )}
 
             {user ? (
-              <div className="rail-pl-list">
-                {playlists.map((pl) => {
-                  const isActive = tab === 'playlists' && selectedPlaylistId === pl.id;
-                  return (
-                    <button
-                      key={pl.id}
-                      className={`rail-pl-item ${isActive ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedPlaylistId(pl.id);
-                        setTab('playlists');
-                      }}
-                    >
-                      <span className={`rail-pl-thumb ${pl.is_favorite ? 'fav' : ''}`}>
-                        {pl.is_favorite ? <Heart size={14} fill="currentColor" /> : <ListMusic size={14} />}
-                      </span>
-                      <span className="rail-pl-name">{pl.name}</span>
-                      <span className="rail-pl-cnt mono">{pl.track_count}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              customPlaylists.length > 0 ? (
+                <div className="rail-pl-list">
+                  {customPlaylists.map((pl) => {
+                    const isActive = tab === 'playlists' && selectedPlaylistId === pl.id;
+                    return (
+                      <button
+                        key={pl.id}
+                        className={`rail-pl-item ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedPlaylistId(pl.id);
+                          setTab('playlists');
+                        }}
+                      >
+                        <span className="rail-pl-thumb">
+                          <ListMusic size={14} />
+                        </span>
+                        <span className="rail-pl-name">{pl.name}</span>
+                        <span className="rail-pl-cnt mono">{pl.track_count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rail-empty-hint">点击右侧 + 创建你的第一个歌单</div>
+              )
             ) : (
               <button className="rail-guest-pl" onClick={() => setAuthOpen(true)}>
-                <ListMusic size={15} className="accent-icon" />
+                <ListMusic size={15} className="muted-icon" />
                 <span>登录同步我的歌单</span>
               </button>
             )}
           </div>
-
-          {/* 左下角极简引擎铭牌 */}
-          <button
-            className={`engine-strip ${tab === 'backend' ? 'active' : ''}`}
-            onClick={() => setTab('backend')}
-            title="查看本地后端节点与数据库状态"
-          >
-            <div className="es-top">
-              <span className="es-status">
-                <span className={`dot-live ${health ? '' : 'off'}`} />
-                {health ? '音频引擎在线' : '后端服务离线'}
-              </span>
-              <Activity size={13} className="muted-icon" />
-            </div>
-            <div className="es-meta mono">
-              {health ? `${health.db_driver} · ${health.cache_backend}` : '127.0.0.1:3080'}
-            </div>
-          </button>
         </aside>
 
         <main className="stage">
-          {/* 右侧舒展顶栏（64px 高度，无生硬切割线：左对齐返回与搜索，右侧头像与原生窗口控制） */}
+          {/* 右侧舒展顶栏（68px 高度：左对齐返回与搜索，右上角头像与窗口控制） */}
           <header className="stage-topbar" data-tauri-drag-region>
             <div className="cmd-search-wrap" data-tauri-drag-region>
               <button
                 className={`nav-back-btn ${tab !== 'discover' ? 'active' : ''}`}
                 disabled={tab === 'discover'}
                 onClick={() => setTab('discover')}
-                title="返回发现推荐"
+                title="返回发现"
               >
-                <ChevronLeft size={17} />
+                <ChevronLeft size={18} />
               </button>
 
               <div className="cmd-search">
                 {searching ? (
-                  <Loader2 size={15} className="spin accent-icon" />
+                  <Loader2 size={15} className="spin" />
                 ) : (
                   <Search size={15} className="muted-icon" />
                 )}
@@ -868,7 +875,7 @@ export default function App() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && doSearch()}
-                  placeholder="搜索曲目、歌手、专辑..."
+                  placeholder="搜索歌曲、歌手或专辑..."
                 />
                 {query && (
                   <button
@@ -902,7 +909,7 @@ export default function App() {
                   <button
                     className="account-pill-btn"
                     onClick={() => setAuthOpen(true)}
-                    title="登录或注册 MusicFree ID"
+                    title="登录或注册"
                   >
                     <User size={14} />
                     <span>登录</span>
@@ -925,12 +932,17 @@ export default function App() {
                       <button
                         className="ap-stat-cell"
                         onClick={() => {
-                          setTab('playlists');
+                          if (customPlaylists.length > 0) {
+                            setSelectedPlaylistId(customPlaylists[0].id);
+                            setTab('playlists');
+                          } else {
+                            setTab('favorites');
+                          }
                           setAccountMenuOpen(false);
                         }}
                       >
-                        <span className="mono ap-stat-num">{playlists.length}</span>
-                        <span className="ap-stat-lbl">歌单</span>
+                        <span className="mono ap-stat-num">{customPlaylists.length}</span>
+                        <span className="ap-stat-lbl">自建歌单</span>
                       </button>
                       <button
                         className="ap-stat-cell"
@@ -940,7 +952,7 @@ export default function App() {
                         }}
                       >
                         <span className="mono ap-stat-num">{favorites.length}</span>
-                        <span className="ap-stat-lbl">收藏</span>
+                        <span className="ap-stat-lbl">喜欢歌曲</span>
                       </button>
                     </div>
 
@@ -953,7 +965,7 @@ export default function App() {
                         }}
                       >
                         <BarChart3 size={15} />
-                        <span>30 天听歌洞察</span>
+                        <span>听歌统计</span>
                       </button>
                       <button
                         className="ap-item"
@@ -963,7 +975,7 @@ export default function App() {
                         }}
                       >
                         <Server size={15} />
-                        <span>节点与云同步配置</span>
+                        <span>服务与节点设置</span>
                       </button>
                     </div>
 
@@ -999,14 +1011,14 @@ export default function App() {
                     </button>
                   </>
                 ) : (
-                  <span className="tb-ver">WEB</span>
+                  <span className="tb-ver">预览</span>
                 )}
               </div>
             </div>
           </header>
 
           <div className="stage-scroll">
-            {/* 发现页：三层真实高清唱片画廊 */}
+            {/* 发现页：三层高清唱片画廊 */}
             {tab === 'discover' && (
               <DiscoverView
                 data={discoverData}
@@ -1022,79 +1034,58 @@ export default function App() {
               />
             )}
 
-            {/* 独立搜索结果视图：这里才展示四源筛选芯片与耗时指标 */}
+            {/* 独立搜索结果视图 */}
             {tab === 'search' && (
               <div className="search-stage">
                 <div className="search-stage-head">
-                  <div>
-                    <h1 className="page-title">
-                      「{activeSearchQuery || query}」
-                      <span className="mono search-total">共 {tracks.length} 首</span>
-                    </h1>
-                    <div className="page-subtitle">四源并发无损检索结果，可按音源自由筛选</div>
+                  <h1 className="page-title">
+                    「{activeSearchQuery || query}」
+                    <span className="mono search-total">{tracks.length} 首</span>
+                  </h1>
+                  <div className="filter-strip">
+                    {ALL_SOURCES.map((s) => {
+                      const active = selectedSources.includes(s.id);
+                      const stat = sourceStats.find((st) => st.source === s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          className={`src-chip ${active ? 'active' : ''}`}
+                          onClick={() => {
+                            const next = selectedSources.includes(s.id)
+                              ? selectedSources.filter((x) => x !== s.id)
+                              : [...selectedSources, s.id];
+                            if (next.length === 0) return;
+                            setSelectedSources(next);
+                            if (activeSearchQuery) doSearch(activeSearchQuery, next);
+                          }}
+                        >
+                          <span>{s.label}</span>
+                          {stat && <span className="stat">{stat.count}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <button className="btn-soft lg" onClick={() => setTab('discover')}>
-                    <ChevronLeft size={15} />
-                    返回发现推荐
-                  </button>
-                </div>
-
-                <div className="filter-strip">
-                  {ALL_SOURCES.map((s) => {
-                    const active = selectedSources.includes(s.id);
-                    const stat = sourceStats.find((st) => st.source === s.id);
-                    return (
-                      <button
-                        key={s.id}
-                        className={`src-chip ${active ? 'active' : ''}`}
-                        onClick={() => {
-                          const next = selectedSources.includes(s.id)
-                            ? selectedSources.filter((x) => x !== s.id)
-                            : [...selectedSources, s.id];
-                          if (next.length === 0) return;
-                          setSelectedSources(next);
-                          if (activeSearchQuery) doSearch(activeSearchQuery, next);
-                        }}
-                      >
-                        <span>{s.label}</span>
-                        {stat && (
-                          <span className="stat">
-                            {stat.count} · {stat.latency_ms}ms
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {lastLatency !== null && (
-                    <div className="latency-pill">
-                      <span>耗时 {lastLatency} ms</span>
-                      {lastCacheHit && <span className="cache-hit-tag">命中缓存</span>}
-                    </div>
-                  )}
                 </div>
 
                 {searching && tracks.length === 0 ? (
                   <div className="empty-stage compact">
-                    <Loader2 size={26} className="spin accent-icon" />
-                    <div className="empty-desc">正在并发检索四大音源高解析曲库...</div>
+                    <Loader2 size={26} className="spin" />
+                    <div className="empty-desc">正在搜索曲库...</div>
                   </div>
                 ) : tracks.length === 0 ? (
                   <div className="empty-stage compact">
                     <Search size={26} className="muted-icon" />
-                    <div className="empty-title">未找到匹配曲目</div>
-                    <div className="empty-desc">尝试换个关键词或勾选更多音乐源</div>
+                    <div className="empty-title">没有找到相关歌曲</div>
+                    <div className="empty-desc">换个关键词试试，或勾选其他曲库来源。</div>
                   </div>
                 ) : (
                   <div className="track-table">
                     <div className="track-header">
                       <span style={{ textAlign: 'center' }}>#</span>
-                      <span />
-                      <span>曲目</span>
+                      <span>标题</span>
                       <span>专辑</span>
-                      <span>音质</span>
-                      <span>音源</span>
-                      <span>时长</span>
                       <span style={{ textAlign: 'right' }}>操作</span>
+                      <span style={{ textAlign: 'right' }}>时长</span>
                     </div>
                     <div className="track-list">
                       {tracks.map((t, i) => {
@@ -1116,31 +1107,34 @@ export default function App() {
                                 String(i + 1).padStart(2, '0')
                               )}
                             </div>
-                            <div className="cover-wrap">
-                              {t.cover_url ? (
-                                <img
-                                  src={t.cover_url}
-                                  alt=""
-                                  onError={(e) => (e.currentTarget.style.display = 'none')}
-                                />
-                              ) : (
-                                <Disc3 size={20} className="muted-icon" />
-                              )}
-                              <div className="cover-play-overlay">
-                                <Play size={16} fill="currentColor" />
+
+                            <div className="track-title-cell">
+                              <div className="cover-wrap">
+                                {t.cover_url ? (
+                                  <img
+                                    src={t.cover_url}
+                                    alt=""
+                                    onError={(e) => (e.currentTarget.style.display = 'none')}
+                                  />
+                                ) : (
+                                  <Disc3 size={20} className="muted-icon" />
+                                )}
+                                <div className="cover-play-overlay">
+                                  <Play size={16} fill="currentColor" />
+                                </div>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="t-name">{t.title}</div>
+                                <div className="t-sub-row">
+                                  <span className={qualityInlineClass(t.quality_label)}>{t.quality_label}</span>
+                                  <span className="t-sub">{t.artists}</span>
+                                </div>
                               </div>
                             </div>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="t-name">{t.title}</div>
-                              <div className="t-sub">{t.artists}</div>
-                            </div>
+
                             <div className="t-album">{t.album || '—'}</div>
-                            <div>
-                              <span className={qualityClass(t.quality_label)}>{t.quality_label}</span>
-                            </div>
-                            <div className="src-tag">{t.source.toUpperCase()}</div>
-                            <div className="mono track-time">{formatMs(t.duration_ms)}</div>
                             {renderTrackActions(t)}
+                            <div className="mono track-time">{formatMs(t.duration_ms)}</div>
                           </div>
                         );
                       })}
@@ -1150,12 +1144,14 @@ export default function App() {
               </div>
             )}
 
+            {/* 自建歌单详情页 */}
             {tab === 'playlists' && (
               <PlaylistView
                 user={user}
-                playlists={playlists}
+                playlists={customPlaylists}
                 selectedPlaylistId={selectedPlaylistId}
                 currentTrackId={currentTrack?.id}
+                playing={playing}
                 onSelectPlaylist={setSelectedPlaylistId}
                 onRefreshPlaylists={refreshUserPlaylists}
                 onPlayList={playTrackList}
@@ -1164,41 +1160,54 @@ export default function App() {
               />
             )}
 
+            {/* 唯一的「我喜欢的音乐」页（无边框局部溶底头图 + 纯净暗底列表） */}
             {tab === 'favorites' && (
               <div className="collection-page">
-                <section className="collection-hero">
-                  <div className="collection-artwork fav-art">
-                    {favoriteTracks[0]?.cover_url ? (
-                      <img src={favoriteTracks[0].cover_url} alt="我的收藏" />
-                    ) : (
-                      <Heart size={52} fill="currentColor" />
-                    )}
-                  </div>
+                <section className="collection-hero-clean">
+                  {favCovers[0] && (
+                    <div
+                      className="hero-tint-backdrop"
+                      style={{ backgroundImage: `url(${favCovers[0]})` }}
+                    />
+                  )}
+                  <div className="collection-hero-inner">
+                    <div className="collection-artwork fav-art">
+                      {favCovers.length >= 4 ? (
+                        <div className="artwork-collage">
+                          {favCovers.map((url) => (
+                            <img key={url} src={url} alt="" />
+                          ))}
+                        </div>
+                      ) : favCovers[0] ? (
+                        <img src={favCovers[0]} alt="我喜欢的音乐" />
+                      ) : (
+                        <Heart size={52} fill="currentColor" />
+                      )}
+                    </div>
 
-                  <div className="collection-meta">
-                    <div className="collection-kind">
-                      <span>{user ? '云端同步收藏' : '本地收藏曲库'}</span>
-                    </div>
-                    <h1 className="collection-title">我的收藏</h1>
-                    <p className="collection-desc">
-                      {user
-                        ? '已与你的账号默认「我喜欢的音乐」实时同步，跨设备畅听无损曲目。'
-                        : '当前以游客模式保存在本机数据库，登录后可开启多端同步与个人歌单管理。'}
-                    </p>
-                    <div className="collection-stats">
-                      <span>{user ? user.nickname : '本地听众'}</span>
-                      <span className="dot-sep">·</span>
-                      <span>共 {favoriteTracks.length} 首歌曲</span>
-                    </div>
-                    <div className="collection-actions">
-                      <button
-                        className="btn-primary lg"
-                        disabled={favoriteTracks.length === 0}
-                        onClick={() => playTrackList(favoriteTracks, 0)}
-                      >
-                        <Play size={16} fill="currentColor" />
-                        播放全部
-                      </button>
+                    <div className="collection-meta">
+                      <h1 className="collection-title">我喜欢的音乐</h1>
+                      <div className="collection-stats">
+                        <span className="collection-author">{user ? user.nickname : '本地收藏'}</span>
+                        <span className="dot-sep">·</span>
+                        <span>{favoriteTracks.length} 首歌曲</span>
+                        {favTotalDur && (
+                          <>
+                            <span className="dot-sep">·</span>
+                            <span>{favTotalDur}</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="collection-actions">
+                        <button
+                          className="btn-primary lg"
+                          disabled={favoriteTracks.length === 0}
+                          onClick={() => playTrackList(favoriteTracks, 0)}
+                        >
+                          <Play size={16} fill="currentColor" />
+                          播放全部
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </section>
@@ -1208,20 +1217,17 @@ export default function App() {
                     <div className="empty-icon">
                       <Heart size={24} />
                     </div>
-                    <div className="empty-title">收藏曲库还是空的</div>
-                    <div className="empty-desc">点击任意曲目右侧爱心，即可持久保存到你的专属曲库。</div>
+                    <div className="empty-title">还没有喜欢的歌曲</div>
+                    <div className="empty-desc">点击任意歌曲右侧的红心，就会出现在这里。</div>
                   </div>
                 ) : (
                   <div className="track-table">
                     <div className="track-header">
                       <span style={{ textAlign: 'center' }}>#</span>
-                      <span />
-                      <span>曲目</span>
+                      <span>标题</span>
                       <span>专辑</span>
-                      <span>音质</span>
-                      <span>音源</span>
-                      <span>时长</span>
                       <span style={{ textAlign: 'right' }}>操作</span>
+                      <span style={{ textAlign: 'right' }}>时长</span>
                     </div>
                     <div className="track-list">
                       {favoriteTracks.map((t, i) => {
@@ -1232,24 +1238,37 @@ export default function App() {
                             className={`track-card ${isCur ? 'active' : ''}`}
                             onClick={() => playTrackList(favoriteTracks, i)}
                           >
-                            <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
-                            <div className="cover-wrap">
-                              {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
-                              <div className="cover-play-overlay">
-                                <Play size={16} fill="currentColor" />
+                            <div className="track-idx">
+                              {isCur && playing ? (
+                                <span className="eq-bars">
+                                  <i />
+                                  <i />
+                                  <i />
+                                </span>
+                              ) : (
+                                String(i + 1).padStart(2, '0')
+                              )}
+                            </div>
+
+                            <div className="track-title-cell">
+                              <div className="cover-wrap">
+                                {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
+                                <div className="cover-play-overlay">
+                                  <Play size={16} fill="currentColor" />
+                                </div>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="t-name">{t.title}</div>
+                                <div className="t-sub-row">
+                                  <span className={qualityInlineClass(t.quality_label)}>{t.quality_label}</span>
+                                  <span className="t-sub">{t.artists}</span>
+                                </div>
                               </div>
                             </div>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="t-name">{t.title}</div>
-                              <div className="t-sub">{t.artists}</div>
-                            </div>
+
                             <div className="t-album">{t.album || '—'}</div>
-                            <div>
-                              <span className={qualityClass(t.quality_label)}>{t.quality_label}</span>
-                            </div>
-                            <div className="src-tag">{t.source.toUpperCase()}</div>
-                            <div className="mono track-time">{formatMs(t.duration_ms)}</div>
                             {renderTrackActions(t)}
+                            <div className="mono track-time">{formatMs(t.duration_ms)}</div>
                           </div>
                         );
                       })}
@@ -1279,9 +1298,9 @@ export default function App() {
                     </div>
                   )}
                   <div style={{ textAlign: 'center' }}>
-                    <div className="vinyl-title">{currentTrack?.title || '未在播放'}</div>
+                    <div className="vinyl-title">{currentTrack?.title || '暂未播放'}</div>
                     <div className="vinyl-sub">
-                      {currentTrack ? `${currentTrack.artists} · ${currentTrack.quality_label}` : '点播任意曲目开启沉浸歌词'}
+                      {currentTrack ? `${currentTrack.artists} · ${currentTrack.quality_label}` : '点播任意歌曲开启歌词'}
                     </div>
                   </div>
                 </div>
@@ -1312,11 +1331,11 @@ export default function App() {
             {tab === 'ai' && (
               <div className="panel-card">
                 <div className="panel-title">
-                  <Sparkles size={19} className="accent-icon" />
-                  AI 语义策展与点歌引擎
+                  <Sparkles size={20} />
+                  AI 灵感选歌
                 </div>
                 <div className="panel-desc">
-                  输入当下的心情、场景或音乐风格，由后端智能解析推荐关键词并一键拉起无损检索。
+                  说说你此刻的心情、场景或想听的感觉，为你挑选最贴合当下氛围的歌曲。
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input
@@ -1324,10 +1343,10 @@ export default function App() {
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && runAiRecommend()}
-                    placeholder="例如：深夜写代码，想要冷静极简、克制有质感的纯音乐..."
+                    placeholder="例如：雨夜开车，想要温柔松弛、带点爵士氛围的中文歌..."
                   />
                   <button className="btn-primary lg" onClick={runAiRecommend} disabled={aiLoading}>
-                    {aiLoading ? '推理中...' : '生成策展'}
+                    {aiLoading ? '挑选灵感中...' : '开始推荐'}
                   </button>
                 </div>
                 {aiResult && (
@@ -1338,7 +1357,7 @@ export default function App() {
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {aiResult.keywords.map((kw) => (
                         <button key={kw} className="btn-soft lg" onClick={() => doSearch(kw)}>
-                          检索「{kw}」
+                          听听「{kw}」
                         </button>
                       ))}
                     </div>
@@ -1347,14 +1366,15 @@ export default function App() {
               </div>
             )}
 
+            {/* 服务与节点设置（收纳在右上角头像菜单中，不打扰日常听歌） */}
             {tab === 'backend' && (
               <div className="panel-card">
                 <div className="panel-title">
-                  <Server size={19} className="accent-icon" />
-                  后端节点与云端切换
+                  <Server size={20} />
+                  服务与节点设置
                 </div>
                 <div className="panel-desc">
-                  支持本地单机数据库与云服务器集群地址一键热切换，切换后立即生效。
+                  默认连接本机服务，未来部署云端服务器后可在此一键切换服务器地址。
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input
@@ -1369,19 +1389,19 @@ export default function App() {
                       setServerBaseUrl(serverInput);
                       refreshSystem();
                       loadDiscover(discoverBatch);
-                      showToast('已更新后端节点地址');
+                      showToast('已更新服务地址');
                     }}
                   >
-                    保存并重连
+                    保存并连接
                   </button>
                 </div>
                 <div className="telemetry-box">
                   <div className="pulse-kv">
-                    <span>服务状态</span>
-                    <b>{health ? `${health.service}（运行中）` : '未连接'}</b>
+                    <span>连接状态</span>
+                    <b>{health ? '已连接' : '未连接'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>数据库引擎</span>
+                    <span>数据库</span>
                     <b>{health?.db_driver ?? '--'}</b>
                   </div>
                   <div className="pulse-kv">
@@ -1389,11 +1409,11 @@ export default function App() {
                     <b>{health?.cache_backend ?? '--'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>持续运行时间</span>
+                    <span>已运行</span>
                     <b>{health ? `${health.uptime_secs} 秒` : '--'}</b>
                   </div>
                   <div className="pulse-kv">
-                    <span>当前连接地址</span>
+                    <span>当前地址</span>
                     <b>{getServerBaseUrl()}</b>
                   </div>
                 </div>
@@ -1405,16 +1425,14 @@ export default function App() {
           {queueOpen && (
             <aside className="queue-drawer">
               <div className="qd-head">
-                <div>
-                  <div className="section-heading">
-                    当前播放队列 <span className="mono muted-count">{playlist.length}</span>
-                  </div>
+                <div className="section-heading">
+                  播放队列 <span className="mono muted-count">{playlist.length}</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   {playlist.length > 0 && (
                     <button
                       className="icon-btn"
-                      title="清空播放队列"
+                      title="清空队列"
                       onClick={() => {
                         setPlaylist([]);
                         setCurrentIndex(-1);
@@ -1425,11 +1443,11 @@ export default function App() {
                         setPlaying(false);
                       }}
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={15} />
                     </button>
                   )}
                   <button className="icon-btn" onClick={() => setQueueOpen(false)} title="关闭">
-                    <X size={15} />
+                    <X size={16} />
                   </button>
                 </div>
               </div>
@@ -1437,7 +1455,7 @@ export default function App() {
               <div className="qd-list">
                 {playlist.length === 0 ? (
                   <div className="empty-desc" style={{ padding: '40px 14px', textAlign: 'center' }}>
-                    播放队列为空，去发现画廊点播一首吧
+                    播放队列为空
                   </div>
                 ) : (
                   playlist.map((t, i) => {
@@ -1474,9 +1492,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* ================= 3. 贴底全宽精密 Hi-Fi 播放控制台 ================= */}
+      {/* ================= 2. 贴底全宽精密播放控制台 ================= */}
       <footer className="player-bar">
-        {/* 左侧：高清封面 + 曲目信息 + 快捷收藏与加入歌单 */}
         <div className="dock-left">
           <div className="dock-track" onClick={() => setTab(tab === 'lyrics' ? 'discover' : 'lyrics')}>
             <div className="dock-cover">
@@ -1487,10 +1504,8 @@ export default function App() {
               )}
             </div>
             <div style={{ minWidth: 0 }}>
-              <div className="t-name">{currentTrack?.title || '等待选择曲目'}</div>
-              <div className="t-sub">
-                {currentTrack ? currentTrack.artists : '无损音频引擎已就绪'}
-              </div>
+              <div className="t-name">{currentTrack?.title || '未在播放'}</div>
+              <div className="t-sub">{currentTrack ? currentTrack.artists : '选择一首歌开始聆听'}</div>
             </div>
           </div>
 
@@ -1499,22 +1514,21 @@ export default function App() {
               <button
                 className={`icon-btn ${favIdSet.has(currentTrack.id) ? 'faved' : ''}`}
                 onClick={() => toggleFavorite(currentTrack)}
-                title={favIdSet.has(currentTrack.id) ? '取消收藏' : '收藏'}
+                title={favIdSet.has(currentTrack.id) ? '取消喜欢' : '喜欢'}
               >
-                <Heart size={15} fill={favIdSet.has(currentTrack.id) ? 'currentColor' : 'none'} />
+                <Heart size={16} fill={favIdSet.has(currentTrack.id) ? 'currentColor' : 'none'} />
               </button>
               <button
                 className="icon-btn"
                 onClick={(e) => openPlaylistPicker(e, currentTrack)}
                 title="加入歌单"
               >
-                <Plus size={15} />
+                <Plus size={16} />
               </button>
             </div>
           )}
         </div>
 
-        {/* 中间：播放模式 + 切歌控制 + 歌词开关 + 宽幅声学进度条 */}
         <div className="dock-center">
           <div className="dock-controls">
             <button
@@ -1523,15 +1537,15 @@ export default function App() {
               title={playMode === 'loop' ? '列表循环' : playMode === 'single' ? '单曲循环' : '随机播放'}
             >
               {playMode === 'single' ? (
-                <Repeat1 size={15} />
+                <Repeat1 size={16} />
               ) : playMode === 'shuffle' ? (
-                <Shuffle size={15} />
+                <Shuffle size={16} />
               ) : (
-                <Repeat size={15} />
+                <Repeat size={16} />
               )}
             </button>
             <button className="icon-btn" onClick={() => playNext(-1)} title="上一首">
-              <SkipBack size={16} />
+              <SkipBack size={17} />
             </button>
             <button className="dock-play-btn" onClick={togglePlay} title="播放 / 暂停 (Space)">
               {buffering ? (
@@ -1543,12 +1557,12 @@ export default function App() {
               )}
             </button>
             <button className="icon-btn" onClick={() => playNext(1)} title="下一首">
-              <SkipForward size={16} />
+              <SkipForward size={17} />
             </button>
             <button
               className={`icon-btn lrc-btn ${tab === 'lyrics' ? 'active-btn' : ''}`}
               onClick={() => setTab(tab === 'lyrics' ? 'discover' : 'lyrics')}
-              title="沉浸歌词剧场"
+              title="歌词"
             >
               词
             </button>
@@ -1568,14 +1582,13 @@ export default function App() {
           </div>
         </div>
 
-        {/* 右侧：真实音质徽章 + 音量调节 + 播放队列抽屉按钮 */}
         <div className="dock-right">
           {currentTrack && (
-            <span className={qualityClass(currentTrack.quality_label)}>{currentTrack.quality_label}</span>
+            <span className={qualityInlineClass(currentTrack.quality_label)}>{currentTrack.quality_label}</span>
           )}
           <div className="dock-vol">
-            <Volume2 size={15} className="muted-icon" />
-            <div className="custom-track" style={{ width: 88 }} onClick={volumeByClick}>
+            <Volume2 size={16} className="muted-icon" />
+            <div className="custom-track" style={{ width: 90 }} onClick={volumeByClick}>
               <div className="custom-rail">
                 <div className="custom-fill" style={{ width: `${volume * 100}%` }} />
               </div>
@@ -1585,9 +1598,9 @@ export default function App() {
           <button
             className={`queue-toggle-btn ${queueOpen ? 'active' : ''}`}
             onClick={() => setQueueOpen((v) => !v)}
-            title="展开播放队列"
+            title="播放队列"
           >
-            <ListOrdered size={15} />
+            <ListOrdered size={16} />
             {playlist.length > 0 && <span className="mono">{playlist.length}</span>}
           </button>
         </div>

@@ -1,9 +1,9 @@
 /**
  * =============================================================================
- * 听歌历史与 30 天个人洞察看板组件（HistoryView）
+ * 听歌历史与 30 天听歌统计组件（HistoryView）
  * 职责：
- *   - 展示近 30 天累计播放次数、去重曲目数、累计收听时长 KPI 卡片；
- *   - 可视化展示最常循环单曲前五与偏爱歌手分布；
+ *   - 面向听歌用户呈现近 30 天累计播放、听过曲目与沉浸时长；
+ *   - 展示最常循环单曲与常听歌手分布；
  *   - 展示最近播放记录，点击任意一条即可直接回播。
  * =============================================================================
  */
@@ -68,12 +68,10 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
         <div className="empty-icon">
           <BarChart3 size={26} />
         </div>
-        <div className="empty-title">个人听歌档案与 30 天洞察</div>
-        <div className="empty-desc">
-          登录后每次收听超过 5 秒都会自动记入个人档案，实时统计你最爱的单曲、常听歌手与累计沉浸时长。
-        </div>
+        <div className="empty-title">记录你的每一次心动旋律</div>
+        <div className="empty-desc">登录后自动统计你的最近播放、最常循环单曲与常听歌手。</div>
         <button className="btn-primary lg" onClick={onOpenAuth}>
-          登录开启记录
+          立即登录
         </button>
       </div>
     );
@@ -99,44 +97,44 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
     <div className="insight-stack">
       <div className="view-heading-row">
         <div>
-          <h1 className="page-title">听歌洞察</h1>
-          <div className="page-subtitle">近 30 天的真实收听统计与最近播放足迹</div>
+          <h1 className="page-title">最近播放与统计</h1>
+          <div className="page-subtitle">近 30 天的收听足迹</div>
         </div>
       </div>
 
-      {/* 1. 顶部核心指标卡片 */}
+      {/* 1. 顶部三栏指标 */}
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">
-            <Flame size={15} className="accent-icon" />
-            累计播放次数
+            <Flame size={15} className="muted-icon" />
+            累计播放
           </div>
           <div className="kpi-value mono">{stats?.total_plays ?? 0}</div>
-          <div className="kpi-sub">近 30 天有效收听记录</div>
+          <div className="kpi-sub">近 30 天收听次数</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <Disc3 size={15} className="accent-icon" />
-            听过的曲目数
+            <Disc3 size={15} className="muted-icon" />
+            听过曲目
           </div>
           <div className="kpi-value mono">{stats?.unique_tracks ?? 0}</div>
-          <div className="kpi-sub">去重后的独立歌曲数</div>
+          <div className="kpi-sub">不同歌曲总数</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <Clock3 size={15} className="accent-icon" />
-            累计沉浸时长
+            <Clock3 size={15} className="muted-icon" />
+            收听时长
           </div>
           <div className="kpi-value mono">{formatTotalMinutes(stats?.total_played_ms ?? 0)}</div>
-          <div className="kpi-sub">按实际收听时间累计</div>
+          <div className="kpi-sub">近 30 天累计</div>
         </div>
       </div>
 
-      {/* 2. 最常循环单曲 & 偏爱歌手分布 */}
+      {/* 2. 常听单曲与歌手分布 */}
       {stats && (stats.top_tracks.length > 0 || stats.top_artists.length > 0) && (
         <div className="insight-grid">
           <div className="panel-card full">
-            <div className="section-heading">最常循环单曲</div>
+            <div className="section-heading">最常循环</div>
             <div className="rank-list">
               {stats.top_tracks.map((t, idx) => (
                 <div key={t.track_id} className="rank-row">
@@ -152,7 +150,7 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
           </div>
 
           <div className="panel-card full">
-            <div className="section-heading">常听歌手分布</div>
+            <div className="section-heading">常听歌手</div>
             <div className="artist-bars">
               {stats.top_artists.map((a) => (
                 <div key={a.artist} className="artist-bar-item">
@@ -176,12 +174,12 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
       {/* 3. 最近播放时间流 */}
       <div className="panel-card full">
         <div className="section-heading" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <History size={17} className="accent-icon" />
-          最近播放记录 <span className="mono muted-count">{history.length}</span>
+          <History size={17} className="muted-icon" />
+          最近播放 <span className="mono muted-count">{history.length}</span>
         </div>
         {history.length === 0 ? (
-          <div className="empty-desc" style={{ padding: '18px 0' }}>
-            播放任意歌曲超过 5 秒或切歌时，系统会自动记录你的听歌足迹。
+          <div className="empty-desc" style={{ padding: '16px 0' }}>
+            暂无播放记录，去发现页听几首歌就会出现在这里。
           </div>
         ) : (
           <div className="track-list">
@@ -190,21 +188,21 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
                 <div className="track-idx">
                   <Play size={13} />
                 </div>
-                <div className="cover-wrap">
-                  {h.cover_url ? <img src={h.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div className="t-name">{h.title}</div>
-                  <div className="t-sub">{h.artists}</div>
+                <div className="track-title-cell">
+                  <div className="cover-wrap">
+                    {h.cover_url ? <img src={h.cover_url} alt="" /> : <Disc3 size={20} className="muted-icon" />}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="t-name">{h.title}</div>
+                    <div className="t-sub-row">
+                      <span className="q-tag">听了 {formatMs(h.played_ms)}</span>
+                      <span className="t-sub">{h.artists}</span>
+                    </div>
+                  </div>
                 </div>
                 <div className="t-album">{h.album || '—'}</div>
-                <div>
-                  <span className="q-pill q-high">听了 {formatMs(h.played_ms)}</span>
-                </div>
-                <div className="src-tag">{h.source.toUpperCase()}</div>
-                <div className="mono track-time" style={{ gridColumn: 'span 2', textAlign: 'right' }}>
-                  {formatRelativeTime(h.played_at)}
-                </div>
+                <div />
+                <div className="mono track-time">{formatRelativeTime(h.played_at)}</div>
               </div>
             ))}
           </div>

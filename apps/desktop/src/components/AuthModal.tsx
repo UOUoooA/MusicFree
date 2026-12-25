@@ -129,13 +129,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
         <div className="auth-header">
           <div className="auth-mark">
             <svg width="36" height="36" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="mfGoldAuth" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#f3c567" />
-                  <stop offset="100%" stopColor="#c98b24" />
-                </linearGradient>
-              </defs>
-              <rect width="32" height="32" rx="9" fill="url(#mfGoldAuth)" />
+              <rect width="32" height="32" rx="9" fill="#f4f4f6" />
               <rect x="7.5" y="13.5" width="3" height="9" rx="1.5" fill="#111115" />
               <rect x="12.5" y="8.5" width="3" height="15" rx="1.5" fill="#111115" />
               <rect x="17.5" y="11" width="3" height="12.5" rx="1.5" fill="#111115" />
@@ -283,7 +277,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
           </button>
         </form>
 
-        <div className="auth-foot">双 Token 会话自动保活 · 游客模式同样支持四源无损试听</div>
+        <div className="auth-foot">未登录也可免费搜歌与试听</div>
       </div>
     </div>
   );
