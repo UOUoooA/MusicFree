@@ -5,7 +5,9 @@ use reqwest::Client;
 use serde_json::Value;
 
 use crate::error::CoreError;
-use crate::providers::{clean_text, infer_quality_and_ext, probe_audio_url, BoxFuture, MusicProvider};
+use crate::providers::{
+    clean_text, infer_quality_and_ext, probe_audio_url, BoxFuture, MusicProvider,
+};
 
 const MIGU_MAGIC: [u8; 3] = [0xab, 0xcd, 0x01];
 const MIGU_KEY: &[u8] = b"Jk8qzuePiJ1qE3mDYhLQ3T73DtDoAhLP";
@@ -25,7 +27,10 @@ impl MiguProvider {
             let plain: Vec<u8> = raw[4..]
                 .iter()
                 .enumerate()
-                .map(|(i, &b)| b.wrapping_add(seed).wrapping_sub(MIGU_KEY[i % MIGU_KEY.len()]))
+                .map(|(i, &b)| {
+                    b.wrapping_add(seed)
+                        .wrapping_sub(MIGU_KEY[i % MIGU_KEY.len()])
+                })
                 .collect();
             serde_json::from_slice(&plain).ok()
         } else {
@@ -39,9 +44,15 @@ impl MusicProvider for MiguProvider {
         MusicSource::Migu
     }
 
-    fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
+    fn search<'a>(
+        &'a self,
+        keyword: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
         Box::pin(async move {
-            let switch = urlencoding::encode(r#"{"song":1,"album":0,"singer":0,"tagSong":1,"mvSong":0,"bestShow":1}"#);
+            let switch = urlencoding::encode(
+                r#"{"song":1,"album":0,"singer":0,"tagSong":1,"mvSong":0,"bestShow":1}"#,
+            );
             let url = format!(
                 "https://c.musicapp.migu.cn/v1.0/content/search_all.do?text={}&pageNo=1&pageSize={}&isCopyright=1&sort=1&searchSwitch={}",
                 urlencoding::encode(keyword),
@@ -76,7 +87,8 @@ impl MusicProvider for MiguProvider {
                     continue;
                 }
                 let composite_id = format!("{cid}_{content_id}");
-                let title = clean_text(s.get("name").and_then(|v| v.as_str()).unwrap_or("未知曲目"));
+                let title =
+                    clean_text(s.get("name").and_then(|v| v.as_str()).unwrap_or("未知曲目"));
                 let artists = clean_text(
                     &s.get("singers")
                         .and_then(|v| v.as_array())
@@ -152,9 +164,7 @@ impl MusicProvider for MiguProvider {
         source_id: &'a str,
     ) -> BoxFuture<'a, Result<(String, AudioQuality, String), CoreError>> {
         Box::pin(async move {
-            let (cid, content_id) = source_id
-                .split_once('_')
-                .unwrap_or((source_id, source_id));
+            let (cid, content_id) = source_id.split_once('_').unwrap_or((source_id, source_id));
 
             // 1. 优先调用 h5/v2.4 加密直链接口（支持无损 SQ 与 320k HQ）
             for (tone, res_type) in [("SQ", "E"), ("HQ", "2"), ("PQ", "2")] {
@@ -177,12 +187,17 @@ impl MusicProvider for MiguProvider {
                 {
                     if let Ok(bytes) = resp.bytes().await {
                         if let Some(json) = Self::decrypt_migu_bytes(&bytes) {
-                            if let Some(raw_u) = json.pointer("/data/url").and_then(|v| v.as_str()) {
+                            if let Some(raw_u) = json.pointer("/data/url").and_then(|v| v.as_str())
+                            {
                                 let upgraded = raw_u
                                     .replace("http://", "https://")
                                     .replace("/MP3_128_16_Stero/", "/MP3_320_16_Stero/");
-                                if let Some((final_url, sz)) =
-                                    probe_audio_url(&self.client, &upgraded, Some("https://h5.nf.migu.cn/")).await
+                                if let Some((final_url, sz)) = probe_audio_url(
+                                    &self.client,
+                                    &upgraded,
+                                    Some("https://h5.nf.migu.cn/"),
+                                )
+                                .await
                                 {
                                     let (q, ext) = infer_quality_and_ext(&final_url, sz);
                                     return Ok((final_url, q, ext));
@@ -215,9 +230,7 @@ impl MusicProvider for MiguProvider {
         source_id: &'a str,
     ) -> BoxFuture<'a, Result<(String, Option<String>), CoreError>> {
         Box::pin(async move {
-            let (cid, content_id) = source_id
-                .split_once('_')
-                .unwrap_or((source_id, source_id));
+            let (cid, content_id) = source_id.split_once('_').unwrap_or((source_id, source_id));
             let url = format!(
                 "https://app.c.nf.migu.cn/MIGUM3.0/strategy/pc/listen/v1.0?scene=&netType=01&resourceType=2&copyrightId={cid}&contentId={content_id}&toneFlag=PQ"
             );

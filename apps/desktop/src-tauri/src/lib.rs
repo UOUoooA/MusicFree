@@ -17,6 +17,7 @@ fn get_runtime_info() -> serde_json::Value {
 
 /// 启动 Tauri 2 桌面应用并注册命令处理器
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[allow(clippy::expect_used)] // 桌面主循环启动失败属于不可恢复错误
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_runtime_info])

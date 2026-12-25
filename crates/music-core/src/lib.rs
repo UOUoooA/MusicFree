@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
-use musicfree_types::{AudioQuality, LyricPayload, MusicSource, SearchResult, SourceInfo, SourceSearchStat, Track};
+use musicfree_types::{
+    AudioQuality, LyricPayload, MusicSource, SearchResult, SourceInfo, SourceSearchStat, Track,
+};
 use reqwest::Client;
 
 use crate::error::CoreError;
@@ -33,12 +35,14 @@ impl MusicEngine {
     /// 初始化全局复用的 HTTP 连接池并注册四个内置音源提供者
     pub fn new() -> Self {
         let client = Client::builder()
-            .timeout(Duration::from_secs(10))         // 单次请求总超时，防止死等
-            .connect_timeout(Duration::from_secs(6))  // TCP/TLS 建连超时
-            .danger_accept_invalid_certs(true)        // 兼容部分第三方解析节点证书过期问题
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+            .timeout(Duration::from_secs(10)) // 单次请求总超时，防止死等
+            .connect_timeout(Duration::from_secs(6)) // TCP/TLS 建连超时
+            .danger_accept_invalid_certs(true) // 兼容部分第三方解析节点证书过期问题
+            .user_agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+            )
             .build()
-            .expect("failed to build reqwest client");
+            .unwrap_or_else(|_| Client::new());
 
         let providers: Vec<Arc<dyn MusicProvider>> = vec![
             Arc::new(NeteaseProvider::new(client.clone())),

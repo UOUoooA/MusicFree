@@ -1,0 +1,8 @@
+# 强制仓库统一使用 LF 换行，避免 Windows 与 Linux 云服务器协作时产生无意义 diff
+* text=auto eol=lf
+
+# 二进制资源明确标记，防止 Git 误做文本换行转换
+*.png binary
+*.ico binary
+*.jpg binary
+*.woff2 binary

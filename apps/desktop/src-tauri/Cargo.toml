@@ -3,6 +3,9 @@ name = "musicfree-desktop"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [lib]
 name = "musicfree_desktop_lib"
 crate-type = ["rlib"]

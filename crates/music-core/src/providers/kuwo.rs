@@ -5,7 +5,9 @@ use reqwest::Client;
 use serde_json::Value;
 
 use crate::error::CoreError;
-use crate::providers::{clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider};
+use crate::providers::{
+    clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider,
+};
 
 pub struct KuwoProvider {
     client: Client,
@@ -20,18 +22,29 @@ impl KuwoProvider {
         if raw_url.is_empty() || !raw_url.starts_with("http") {
             return None;
         }
-        let (final_url, bytes) = probe_audio_url(&self.client, raw_url, Some("https://www.kuwo.cn/")).await?;
+        let (final_url, bytes) =
+            probe_audio_url(&self.client, raw_url, Some("https://www.kuwo.cn/")).await?;
         let (q, ext) = infer_quality_and_ext(&final_url, bytes);
         Some((final_url, q, ext))
     }
 
     async fn parse_haitangw(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
-            let url = format!("https://musicapi.haitangw.net/music/kw.php?id={id}&level={level}&type=json");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let url = format!(
+                "https://musicapi.haitangw.net/music/kw.php?id={id}&level={level}&type=json"
+            );
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -44,10 +57,18 @@ impl KuwoProvider {
     async fn parse_nxinxz(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
             let url = format!("http://music.nxinxz.com/kw.php?id={id}&level={level}&type=json");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -74,15 +95,23 @@ impl KuwoProvider {
     }
 
     async fn parse_gdstudio(&self, id: &str) -> Option<(String, AudioQuality, String)> {
-        let url = format!("https://music-api.gdstudio.xyz/api.php?types=url&id={id}&source=kuwo&br=999");
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let url =
+            format!("https://music-api.gdstudio.xyz/api.php?types=url&id={id}&source=kuwo&br=999");
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         let u = v.get("url").and_then(|x| x.as_str())?;
         self.try_url(u).await
     }
 
     async fn parse_antiserver(&self, id: &str) -> Option<(String, AudioQuality, String)> {
-        let url = format!("https://antiserver.kuwo.cn/anti.s?type=convert_url3&rid={id}&format=mp3");
+        let url =
+            format!("https://antiserver.kuwo.cn/anti.s?type=convert_url3&rid={id}&format=mp3");
         let resp = self
             .client
             .get(&url)
@@ -102,7 +131,11 @@ impl MusicProvider for KuwoProvider {
         MusicSource::Kuwo
     }
 
-    fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
+    fn search<'a>(
+        &'a self,
+        keyword: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
         Box::pin(async move {
             let url = format!(
                 "http://www.kuwo.cn/search/searchMusicBykeyWord?vipver=1&client=kt&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&issubtitle=1&show_copyright_off=1&pn=0&rn={}&all={}",

@@ -1,0 +1,4 @@
+# Clippy 静态代码分析阈值约束（防止函数过长、参数过多导致维护困难）
+cognitive-complexity-threshold = 25
+too-many-arguments-threshold = 7
+too-many-lines-threshold = 120

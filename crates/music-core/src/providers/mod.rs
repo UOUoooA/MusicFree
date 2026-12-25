@@ -31,7 +31,11 @@ pub async fn race_first_ok<T>(futs: Vec<BoxFuture<'_, Option<T>>>) -> Option<T> 
 pub trait MusicProvider: Send + Sync {
     fn source(&self) -> MusicSource;
 
-    fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>>;
+    fn search<'a>(
+        &'a self,
+        keyword: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Track>, CoreError>>;
 
     fn resolve_stream<'a>(
         &'a self,
@@ -78,7 +82,11 @@ pub fn clean_text(raw: &str) -> String {
 }
 
 /// 快速校验解析出来的音频直链是否真实可播（排除 404/HTML 错误页/极短试听碎片）
-pub async fn probe_audio_url(client: &Client, url: &str, referer: Option<&str>) -> Option<(String, Option<u64>)> {
+pub async fn probe_audio_url(
+    client: &Client,
+    url: &str,
+    referer: Option<&str>,
+) -> Option<(String, Option<u64>)> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return None;
     }

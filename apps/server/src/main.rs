@@ -38,15 +38,17 @@ async fn main() -> Result<()> {
     // 2. 初始化结构化日志（可通过 RUST_LOG 环境变量动态调整日志级别）
     tracing_subscriber::registry()
         .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "musicfree_server=debug,musicfree_core=debug,tower_http=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "musicfree_server=debug,musicfree_core=debug,tower_http=info".into()
+            }),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
 
     // 3. 初始化核心基础设施：数据库 + 缓存 + 四源异步音乐引擎
     let db = Database::connect(&config.database_url).await?;
-    let cache = CacheService::connect(config.redis_url.as_deref(), config.search_cache_ttl_secs).await;
+    let cache =
+        CacheService::connect(config.redis_url.as_deref(), config.search_cache_ttl_secs).await;
     let engine = MusicEngine::new();
 
     // 4. 构造全局共享状态（Axum 会在每个请求中零开销克隆 Arc 句柄传给处理函数）

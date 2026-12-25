@@ -8,6 +8,11 @@
     "dev:web": "pnpm --filter @musicfree/desktop dev",
     "build:desktop": "pnpm --filter @musicfree/desktop tauri build",
     "build:server": "cargo build --release -p musicfree-server",
-    "check:rust": "cargo check --workspace"
+    "fmt": "cargo fmt --all",
+    "fmt:check": "cargo fmt --all -- --check",
+    "lint:rust": "cargo clippy -p musicfree-types -p musicfree-core -p musicfree-server --all-targets -- -D warnings",
+    "test:rust": "cargo test -p musicfree-types -p musicfree-core -p musicfree-server",
+    "check:rust": "cargo check --workspace",
+    "check:all": "pnpm fmt:check && pnpm lint:rust && pnpm --filter @musicfree/desktop build"
   }
 }

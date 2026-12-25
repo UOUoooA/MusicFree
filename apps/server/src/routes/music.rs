@@ -72,7 +72,11 @@ async fn search_tracks(
     let src_key = if sources.is_empty() {
         "all".to_string()
     } else {
-        sources.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")
+        sources
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
     };
     // 构造规范化缓存 Key（相同条件重复搜索可在 1ms 内直接返回）
     let cache_key = format!("mf:search:v2:{}:{}:{}", src_key, limit, q.to_lowercase());
@@ -80,7 +84,11 @@ async fn search_tracks(
     // 1. 先查缓存，命中时响应里标记 cache_hit = true
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(result) = serde_json::from_str::<SearchResult>(&cached) {
-            return Json(ApiResponse::ok(result, start.elapsed().as_millis() as u64, true));
+            return Json(ApiResponse::ok(
+                result,
+                start.elapsed().as_millis() as u64,
+                true,
+            ));
         }
     }
 
@@ -90,12 +98,20 @@ async fn search_tracks(
         if let Ok(serialized) = serde_json::to_string(&result) {
             state
                 .cache
-                .set(&cache_key, &serialized, Some(state.config.search_cache_ttl_secs))
+                .set(
+                    &cache_key,
+                    &serialized,
+                    Some(state.config.search_cache_ttl_secs),
+                )
                 .await;
         }
     }
 
-    Json(ApiResponse::ok(result, start.elapsed().as_millis() as u64, false))
+    Json(ApiResponse::ok(
+        result,
+        start.elapsed().as_millis() as u64,
+        false,
+    ))
 }
 
 /// 缓存与返回音频直链的精简载体
@@ -119,7 +135,11 @@ async fn resolve_stream(
     let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(payload) = serde_json::from_str::<StreamPayload>(&cached) {
-            return Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, true));
+            return Json(ApiResponse::ok(
+                payload,
+                start.elapsed().as_millis() as u64,
+                true,
+            ));
         }
     }
 
@@ -133,9 +153,17 @@ async fn resolve_stream(
             if let Ok(serialized) = serde_json::to_string(&payload) {
                 state.cache.set(&cache_key, &serialized, Some(600)).await;
             }
-            Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, false))
+            Json(ApiResponse::ok(
+                payload,
+                start.elapsed().as_millis() as u64,
+                false,
+            ))
         }
-        Err(e) => Json(ApiResponse::err(502, e.to_string(), start.elapsed().as_millis() as u64)),
+        Err(e) => Json(ApiResponse::err(
+            502,
+            e.to_string(),
+            start.elapsed().as_millis() as u64,
+        )),
     }
 }
 
@@ -157,7 +185,9 @@ async fn proxy_audio_stream(
     // 优先读直链缓存
     let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
     let mut target_url = if let Some(cached) = state.cache.get(&cache_key).await {
-        serde_json::from_str::<StreamPayload>(&cached).ok().map(|p| p.url)
+        serde_json::from_str::<StreamPayload>(&cached)
+            .ok()
+            .map(|p| p.url)
     } else {
         None
     };
@@ -220,7 +250,9 @@ async fn proxy_audio_stream(
                 Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
             }
         }
-        Ok(r) => return (StatusCode::BAD_GATEWAY, format!("upstream {}", r.status())).into_response(),
+        Ok(r) => {
+            return (StatusCode::BAD_GATEWAY, format!("upstream {}", r.status())).into_response()
+        }
         Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
     };
     let _ = from_cache;
@@ -263,7 +295,11 @@ async fn fetch_lyric(
     let cache_key = format!("mf:lyric:v2:{}:{}", source.as_str(), id);
     if let Some(cached) = state.cache.get(&cache_key).await {
         if let Ok(payload) = serde_json::from_str::<LyricPayload>(&cached) {
-            return Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, true));
+            return Json(ApiResponse::ok(
+                payload,
+                start.elapsed().as_millis() as u64,
+                true,
+            ));
         }
     }
 
@@ -272,8 +308,16 @@ async fn fetch_lyric(
             if let Ok(s) = serde_json::to_string(&payload) {
                 state.cache.set(&cache_key, &s, Some(3600)).await;
             }
-            Json(ApiResponse::ok(payload, start.elapsed().as_millis() as u64, false))
+            Json(ApiResponse::ok(
+                payload,
+                start.elapsed().as_millis() as u64,
+                false,
+            ))
         }
-        Err(e) => Json(ApiResponse::err(502, e.to_string(), start.elapsed().as_millis() as u64)),
+        Err(e) => Json(ApiResponse::err(
+            502,
+            e.to_string(),
+            start.elapsed().as_millis() as u64,
+        )),
     }
 }

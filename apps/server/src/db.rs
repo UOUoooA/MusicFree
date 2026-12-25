@@ -231,20 +231,16 @@ impl Database {
     /// 按复合 ID（如 "netease:287398"）删除收藏记录，返回是否实际删除了行
     pub async fn delete_favorite(&self, track_id: &str) -> Result<bool> {
         let affected = match self {
-            Self::Sqlite(pool) => {
-                sqlx::query("DELETE FROM favorites WHERE track_id = ?1")
-                    .bind(track_id)
-                    .execute(pool)
-                    .await?
-                    .rows_affected()
-            }
-            Self::Postgres(pool) => {
-                sqlx::query("DELETE FROM favorites WHERE track_id = $1")
-                    .bind(track_id)
-                    .execute(pool)
-                    .await?
-                    .rows_affected()
-            }
+            Self::Sqlite(pool) => sqlx::query("DELETE FROM favorites WHERE track_id = ?1")
+                .bind(track_id)
+                .execute(pool)
+                .await?
+                .rows_affected(),
+            Self::Postgres(pool) => sqlx::query("DELETE FROM favorites WHERE track_id = $1")
+                .bind(track_id)
+                .execute(pool)
+                .await?
+                .rows_affected(),
         };
         Ok(affected > 0)
     }

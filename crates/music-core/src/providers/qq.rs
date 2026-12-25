@@ -5,7 +5,9 @@ use reqwest::Client;
 use serde_json::{json, Value};
 
 use crate::error::CoreError;
-use crate::providers::{clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider};
+use crate::providers::{
+    clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider,
+};
 
 pub struct QqProvider {
     client: Client,
@@ -20,7 +22,8 @@ impl QqProvider {
         if raw_url.is_empty() || !raw_url.starts_with("http") {
             return None;
         }
-        let (final_url, bytes) = probe_audio_url(&self.client, raw_url, Some("https://y.qq.com/")).await?;
+        let (final_url, bytes) =
+            probe_audio_url(&self.client, raw_url, Some("https://y.qq.com/")).await?;
         if let Some(sz) = bytes {
             if sz < 1_000_000 {
                 return None;
@@ -33,10 +36,18 @@ impl QqProvider {
     async fn parse_vkeys(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
         for q in [10, 8, 6, 4] {
             let url = format!("https://api.vkeys.cn/music/tencent/song/link?mid={mid}&quality={q}");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -48,7 +59,13 @@ impl QqProvider {
 
     async fn parse_tang(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
         let url = format!("https://tang.api.s01s.cn/music_open_api.php?mid={mid}");
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         for key in [
             "song_play_url_sq",
@@ -67,7 +84,13 @@ impl QqProvider {
 
     async fn parse_hk0(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
         let url = format!("https://api.hk0.cc/api/qqmusic?mid={mid}");
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         for key in [
             "song_play_url_sq",
@@ -86,7 +109,13 @@ impl QqProvider {
 
     async fn parse_xunhuisi(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
         let url = format!("https://api.xunhuisi.store/API/QQMusic/Song.php?mid={mid}&type=json");
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         let u = v.get("music_url").and_then(|x| x.as_str())?;
         self.try_url(u).await
@@ -94,7 +123,13 @@ impl QqProvider {
 
     async fn parse_yutang(&self, mid: &str) -> Option<(String, AudioQuality, String)> {
         let url = format!("https://api.yutangxiaowu.cn/api/v1/qqmusic/music?songmid={mid}");
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         let u = v.get("url").and_then(|x| x.as_str())?;
         self.try_url(u).await
@@ -106,7 +141,11 @@ impl MusicProvider for QqProvider {
         MusicSource::Qq
     }
 
-    fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
+    fn search<'a>(
+        &'a self,
+        keyword: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
         Box::pin(async move {
             let ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -208,8 +247,14 @@ impl MusicProvider for QqProvider {
                     None
                 };
                 let duration_s = s.get("interval").and_then(|v| v.as_u64()).unwrap_or(0);
-                let size_flac = s.pointer("/file/size_flac").and_then(|v| v.as_u64()).unwrap_or(0);
-                let size_hires = s.pointer("/file/size_hires").and_then(|v| v.as_u64()).unwrap_or(0);
+                let size_flac = s
+                    .pointer("/file/size_flac")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let size_hires = s
+                    .pointer("/file/size_hires")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
 
                 let (quality, br, ext) = if size_hires > 0 {
                     (AudioQuality::HiRes, Some(1600), "flac")

@@ -5,7 +5,9 @@ use reqwest::Client;
 use serde_json::{json, Value};
 
 use crate::error::CoreError;
-use crate::providers::{clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider};
+use crate::providers::{
+    clean_text, infer_quality_and_ext, probe_audio_url, race_first_ok, BoxFuture, MusicProvider,
+};
 
 pub struct NeteaseProvider {
     client: Client,
@@ -23,7 +25,8 @@ impl NeteaseProvider {
         {
             return None;
         }
-        let (final_url, bytes) = probe_audio_url(&self.client, raw_url, Some("https://music.163.com/")).await?;
+        let (final_url, bytes) =
+            probe_audio_url(&self.client, raw_url, Some("https://music.163.com/")).await?;
         // 排除 30 秒试听碎片（约 480KB~600KB），至少 1.2MB 视为完整歌曲
         if let Some(sz) = bytes {
             if sz < 1_200_000 {
@@ -47,7 +50,9 @@ impl NeteaseProvider {
             else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -61,7 +66,13 @@ impl NeteaseProvider {
         let url = format!(
             "https://api.xcvts.cn/api/music/163music?apiKey=e09487f5eb3bf2fb2384204e6279621b&id={id}&br=999000"
         );
-        let resp = self.client.get(&url).timeout(Duration::from_secs(6)).send().await.ok()?;
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
         let v: Value = resp.json().await.ok()?;
         let u = v.pointer("/data/music").and_then(|x| x.as_str())?;
         self.try_url(u).await
@@ -74,13 +85,18 @@ impl NeteaseProvider {
                 .client
                 .get(&url)
                 .timeout(Duration::from_secs(6))
-                .header("X-Api-Key", "lz_3cefa0a1bda75086185c75d156f1cb044dc7467013631a45")
+                .header(
+                    "X-Api-Key",
+                    "lz_3cefa0a1bda75086185c75d156f1cb044dc7467013631a45",
+                )
                 .send()
                 .await
             else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -92,7 +108,9 @@ impl NeteaseProvider {
 
     async fn parse_tmetu(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
-            let url = format!("https://music.tmetu.cn/api/?miss=songAll&id={id}&level={level}&withLyric=false");
+            let url = format!(
+                "https://music.tmetu.cn/api/?miss=songAll&id={id}&level={level}&withLyric=false"
+            );
             let Ok(resp) = self
                 .client
                 .get(&url)
@@ -103,7 +121,9 @@ impl NeteaseProvider {
             else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/audioUrl").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -115,11 +135,21 @@ impl NeteaseProvider {
 
     async fn parse_haitangw(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
-            let url = format!("https://musicapi.haitangw.net/music/wy.php?id={id}&level={level}&type=json");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let url = format!(
+                "https://musicapi.haitangw.net/music/wy.php?id={id}&level={level}&type=json"
+            );
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -143,7 +173,9 @@ impl NeteaseProvider {
             else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -155,11 +187,20 @@ impl NeteaseProvider {
 
     async fn parse_bugpk(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
-            let url = format!("https://api.bugpk.com/api/163_music?ids={id}&level={level}&type=json");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let url =
+                format!("https://api.bugpk.com/api/163_music?ids={id}&level={level}&type=json");
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -182,7 +223,9 @@ impl NeteaseProvider {
             else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -197,10 +240,18 @@ impl NeteaseProvider {
             let url = format!(
                 "https://music.qinglvai.top/api/index.php?route=/music/url&id={id}&level={level}&use=play&source=netease"
             );
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.pointer("/data/song/url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -212,11 +263,21 @@ impl NeteaseProvider {
 
     async fn parse_gdstudio(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for br in ["999", "320"] {
-            let url = format!("https://music-api.gdstudio.xyz/api.php?types=url&id={id}&source=netease&br={br}");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let url = format!(
+                "https://music-api.gdstudio.xyz/api.php?types=url&id={id}&source=netease&br={br}"
+            );
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -229,10 +290,18 @@ impl NeteaseProvider {
     async fn parse_ffapi(&self, id: &str) -> Option<(String, AudioQuality, String)> {
         for level in ["lossless", "exhigh", "standard"] {
             let url = format!("https://ffapi.cn/int/v1/netease_url?id={id}&quality={level}");
-            let Ok(resp) = self.client.get(&url).timeout(Duration::from_secs(6)).send().await else {
+            let Ok(resp) = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            else {
                 return None;
             };
-            let Ok(v) = resp.json::<Value>().await else { continue };
+            let Ok(v) = resp.json::<Value>().await else {
+                continue;
+            };
             if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
                 if let Some(ok) = self.try_url(u).await {
                     return Some(ok);
@@ -248,7 +317,11 @@ impl MusicProvider for NeteaseProvider {
         MusicSource::Netease
     }
 
-    fn search<'a>(&'a self, keyword: &'a str, limit: usize) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
+    fn search<'a>(
+        &'a self,
+        keyword: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Track>, CoreError>> {
         Box::pin(async move {
             let url = format!(
                 "https://music.163.com/api/cloudsearch/pc?s={}&type=1&limit={}&offset=0",
@@ -277,7 +350,8 @@ impl MusicProvider for NeteaseProvider {
                     continue;
                 };
                 let source_id = id_num.to_string();
-                let title = clean_text(s.get("name").and_then(|v| v.as_str()).unwrap_or("未知曲目"));
+                let title =
+                    clean_text(s.get("name").and_then(|v| v.as_str()).unwrap_or("未知曲目"));
                 let artists = clean_text(
                     &s.get("ar")
                         .and_then(|v| v.as_array())
@@ -289,7 +363,8 @@ impl MusicProvider for NeteaseProvider {
                         })
                         .unwrap_or_else(|| "未知歌手".to_string()),
                 );
-                let album = clean_text(s.pointer("/al/name").and_then(|v| v.as_str()).unwrap_or(""));
+                let album =
+                    clean_text(s.pointer("/al/name").and_then(|v| v.as_str()).unwrap_or(""));
                 let cover_url = s
                     .pointer("/al/picUrl")
                     .and_then(|v| v.as_str())

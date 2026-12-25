@@ -3,6 +3,9 @@ name = "musicfree-server"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 musicfree-types = { path = "../../crates/shared-types" }
 musicfree-core = { path = "../../crates/music-core" }

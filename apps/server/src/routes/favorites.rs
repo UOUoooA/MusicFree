@@ -30,8 +30,16 @@ pub fn router() -> Router<AppState> {
 async fn list_favorites(State(state): State<AppState>) -> Json<ApiResponse<Vec<FavoriteRecord>>> {
     let start = Instant::now();
     match state.db.list_favorites().await {
-        Ok(list) => Json(ApiResponse::ok(list, start.elapsed().as_millis() as u64, false)),
-        Err(e) => Json(ApiResponse::err(500, e.to_string(), start.elapsed().as_millis() as u64)),
+        Ok(list) => Json(ApiResponse::ok(
+            list,
+            start.elapsed().as_millis() as u64,
+            false,
+        )),
+        Err(e) => Json(ApiResponse::err(
+            500,
+            e.to_string(),
+            start.elapsed().as_millis() as u64,
+        )),
     }
 }
 
@@ -72,8 +80,16 @@ async fn add_favorite(
     };
 
     match state.db.upsert_favorite(&record).await {
-        Ok(()) => Json(ApiResponse::ok(record, start.elapsed().as_millis() as u64, false)),
-        Err(e) => Json(ApiResponse::err(500, e.to_string(), start.elapsed().as_millis() as u64)),
+        Ok(()) => Json(ApiResponse::ok(
+            record,
+            start.elapsed().as_millis() as u64,
+            false,
+        )),
+        Err(e) => Json(ApiResponse::err(
+            500,
+            e.to_string(),
+            start.elapsed().as_millis() as u64,
+        )),
     }
 }
 
@@ -84,7 +100,15 @@ async fn remove_favorite(
 ) -> Json<ApiResponse<bool>> {
     let start = Instant::now();
     match state.db.delete_favorite(&track_id).await {
-        Ok(deleted) => Json(ApiResponse::ok(deleted, start.elapsed().as_millis() as u64, false)),
-        Err(e) => Json(ApiResponse::err(500, e.to_string(), start.elapsed().as_millis() as u64)),
+        Ok(deleted) => Json(ApiResponse::ok(
+            deleted,
+            start.elapsed().as_millis() as u64,
+            false,
+        )),
+        Err(e) => Json(ApiResponse::err(
+            500,
+            e.to_string(),
+            start.elapsed().as_millis() as u64,
+        )),
     }
 }

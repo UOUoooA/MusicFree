@@ -78,7 +78,10 @@ async fn ai_recommend(
             .await
         {
             if let Ok(val) = resp.json::<Value>().await {
-                if let Some(content) = val.pointer("/choices/0/message/content").and_then(|v| v.as_str()) {
+                if let Some(content) = val
+                    .pointer("/choices/0/message/content")
+                    .and_then(|v| v.as_str())
+                {
                     if let Ok(parsed) = serde_json::from_str::<Value>(content) {
                         let summary = parsed
                             .get("summary")
@@ -110,12 +113,28 @@ async fn ai_recommend(
     }
 
     // 分支 2：未配置大模型 Key（或调用失败）时的轻量本地规则兜底
-    let keywords = if prompt.contains("代码") || prompt.contains("专注") || prompt.contains("学习") {
-        vec!["Lo-Fi".into(), "坂本龙一".into(), "Synthwave".into(), "纯音乐 专注".into()]
+    let keywords = if prompt.contains("代码") || prompt.contains("专注") || prompt.contains("学习")
+    {
+        vec![
+            "Lo-Fi".into(),
+            "坂本龙一".into(),
+            "Synthwave".into(),
+            "纯音乐 专注".into(),
+        ]
     } else if prompt.contains("深夜") || prompt.contains("雨") || prompt.contains("emo") {
-        vec!["陈奕迅".into(), "方大同".into(), "Cigarettes After Sex".into(), "孙燕姿".into()]
+        vec![
+            "陈奕迅".into(),
+            "方大同".into(),
+            "Cigarettes After Sex".into(),
+            "孙燕姿".into(),
+        ]
     } else {
-        vec!["周杰伦".into(), "陶喆".into(), "林俊杰".into(), "Daft Punk".into()]
+        vec![
+            "周杰伦".into(),
+            "陶喆".into(),
+            "林俊杰".into(),
+            "Daft Punk".into(),
+        ]
     };
 
     Json(ApiResponse::ok(
