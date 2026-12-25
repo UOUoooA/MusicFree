@@ -1,16 +1,22 @@
 /**
  * =============================================================================
- * 曜石毛玻璃登录 / 注册弹窗组件（AuthModal）
+ * MusicFree 碳黑精密登录 / 注册弹窗组件（AuthModal）
  * 职责：
- *   - 支持登录（邮箱或用户名 + 密码）与新账号注册双模式切换；
- *   - 展示清晰的前端格式提示与后端业务错误（如 40901 冲突、40102 账密错误、42901 限流）；
- *   - 登录/注册成功后回调父组件刷新用户资料、歌单与听歌洞察。
+ *   - 支持「账号登录」与「创建账号」平滑切换；
+ *   - 完整实现「记住账号与密码」功能：打开弹窗自动回填、支持密码显隐切换、
+ *     取消勾选立即擦除本机凭据；
+ *   - 精准透出后端业务错误码（40102 账密错误 / 40901 账号冲突 / 42901 限流提示）。
  * =============================================================================
  */
 
-import { useState } from 'react';
-import { AudioWaveform, Loader2, Lock, Mail, ShieldCheck, User, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AudioWaveform, Check, Eye, EyeOff, Loader2, Lock, Mail, User, X } from 'lucide-react';
 import { api, ApiError, type UserProfile } from '../lib/api';
+import {
+  clearRememberedCredentials,
+  loadRememberedCredentials,
+  saveRememberedCredentials,
+} from '../lib/remember';
 
 interface AuthModalProps {
   open: boolean;
@@ -25,10 +31,46 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
   const [email, setEmail] = useState('');
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // 每次打开弹窗时，自动检测并回填本机已记住的登录凭据
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    setShowPassword(false);
+    const saved = loadRememberedCredentials();
+    if (saved) {
+      setAccount(saved.account);
+      setPassword(saved.password);
+      setRememberMe(true);
+    }
+  }, [open]);
+
+  // ESC 快捷键关闭弹窗，贴合桌面端原生交互习惯
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
+
+  /** 切换记住密码开关：取消勾选时立即清理本地存储的凭据 */
+  const handleToggleRemember = () => {
+    setRememberMe((prev) => {
+      const next = !prev;
+      if (!next) {
+        clearRememberedCredentials();
+      }
+      return next;
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,19 +78,31 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
     setLoading(true);
     try {
       if (mode === 'login') {
-        const res = await api.auth.login({ account: account.trim(), password });
+        const cleanAccount = account.trim();
+        const res = await api.auth.login({ account: cleanAccount, password });
         if (res.data) {
+          if (rememberMe) {
+            saveRememberedCredentials(cleanAccount, password);
+          } else {
+            clearRememberedCredentials();
+          }
           onSuccess(res.data.user, false);
           onClose();
         }
       } else {
+        const cleanUsername = username.trim();
         const res = await api.auth.register({
-          username: username.trim(),
+          username: cleanUsername,
           email: email.trim(),
           password,
           nickname: nickname.trim() || undefined,
         });
         if (res.data) {
+          if (rememberMe) {
+            saveRememberedCredentials(cleanUsername, password);
+          } else {
+            clearRememberedCredentials();
+          }
           onSuccess(res.data.user, true);
           onClose();
         }
@@ -57,7 +111,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
       if (err instanceof ApiError) {
         setErrorMsg(`[${err.code}] ${err.message}`);
       } else {
-        setErrorMsg('无法连接到 Rust 后端服务，请检查服务是否运行');
+        setErrorMsg('无法连接到 Rust 后端服务，请确认 musicfree-server 正在运行');
       }
     } finally {
       setLoading(false);
@@ -66,24 +120,23 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose} title="关闭">
-          <X size={16} />
+      <div className="auth-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <button className="modal-close" onClick={onClose} title="关闭 (Esc)">
+          <X size={15} />
         </button>
 
+        {/* 极简品牌页眉 */}
         <div className="auth-header">
-          <div className="tb-logo" style={{ width: 36, height: 36, borderRadius: 11 }}>
-            <AudioWaveform size={19} />
+          <div className="auth-mark">
+            <AudioWaveform size={17} />
           </div>
           <div>
-            <div style={{ fontSize: 17, fontWeight: 750 }}>MusicFree Account</div>
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-              Argon2id + 双 Token 云端同步身份认证
-            </div>
+            <div className="auth-title">{mode === 'login' ? '欢迎回到 MusicFree' : '创建 MusicFree ID'}</div>
+            <div className="auth-subtitle">歌单云端同步 · 跨设备无损收藏 · 私人听歌档案</div>
           </div>
         </div>
 
-        {/* 登录 / 注册分段切换 */}
+        {/* 冷静克制的双模式切换条 */}
         <div className="auth-tabs">
           <button
             type="button"
@@ -93,7 +146,7 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
               setErrorMsg(null);
             }}
           >
-            账号登录
+            登录
           </button>
           <button
             type="button"
@@ -101,65 +154,69 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
             onClick={() => {
               setMode('register');
               setErrorMsg(null);
+              // 切到注册时清空预填的旧密码，避免误用
+              setPassword('');
             }}
           >
-            注册新账号
+            注册账号
           </button>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {mode === 'login' ? (
             <label className="auth-field">
-              <span>邮箱或用户名</span>
+              <span>账号</span>
               <div className="auth-input-wrap">
-                <User size={15} color="#64748b" />
+                <User size={14} className="auth-field-icon" />
                 <input
                   required
+                  autoFocus
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
-                  placeholder="例如 alice_dev 或 alice@musicfree.dev"
+                  placeholder="用户名或邮箱地址"
                 />
               </div>
             </label>
           ) : (
             <>
-              <label className="auth-field">
-                <span>用户名（3~32 位字母/数字/下划线）</span>
-                <div className="auth-input-wrap">
-                  <User size={15} color="#64748b" />
-                  <input
-                    required
-                    minLength={3}
-                    maxLength={32}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="例如 mhc_studio"
-                  />
-                </div>
-              </label>
+              <div className="auth-row-2">
+                <label className="auth-field">
+                  <span>用户名</span>
+                  <div className="auth-input-wrap">
+                    <User size={14} className="auth-field-icon" />
+                    <input
+                      required
+                      minLength={3}
+                      maxLength={32}
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="3~32 位字母/数字"
+                    />
+                  </div>
+                </label>
+
+                <label className="auth-field">
+                  <span>昵称（选填）</span>
+                  <div className="auth-input-wrap">
+                    <input
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                      placeholder="展示名称"
+                    />
+                  </div>
+                </label>
+              </div>
 
               <label className="auth-field">
-                <span>邮箱地址</span>
+                <span>邮箱</span>
                 <div className="auth-input-wrap">
-                  <Mail size={15} color="#64748b" />
+                  <Mail size={14} className="auth-field-icon" />
                   <input
                     required
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                  />
-                </div>
-              </label>
-
-              <label className="auth-field">
-                <span>显示昵称（选填）</span>
-                <div className="auth-input-wrap">
-                  <ShieldCheck size={15} color="#64748b" />
-                  <input
-                    value={nickname}
-                    onChange={(e) => setNickname(e.target.value)}
-                    placeholder="留空则默认使用用户名"
+                    placeholder="name@example.com"
                   />
                 </div>
               </label>
@@ -167,32 +224,54 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
           )}
 
           <label className="auth-field">
-            <span>密码（至少 6 位）</span>
+            <span>密码</span>
             <div className="auth-input-wrap">
-              <Lock size={15} color="#64748b" />
+              <Lock size={14} className="auth-field-icon" />
               <input
                 required
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 minLength={6}
                 maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="输入安全密码..."
+                placeholder="至少 6 位字符"
               />
+              <button
+                type="button"
+                className="auth-eye-btn"
+                onClick={() => setShowPassword((v) => !v)}
+                title={showPassword ? '隐藏密码' : '显示密码'}
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
             </div>
           </label>
 
+          {/* 记住密码与本地加密提示行 */}
+          <div className="auth-options-row">
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={rememberMe}
+              className={`remember-toggle ${rememberMe ? 'checked' : ''}`}
+              onClick={handleToggleRemember}
+            >
+              <span className="remember-box">{rememberMe && <Check size={11} strokeWidth={3} />}</span>
+              <span>记住账号与密码</span>
+            </button>
+            <span className="auth-option-hint">{rememberMe ? '仅安全保存于本机' : '退出后不保留密码'}</span>
+          </div>
+
           {errorMsg && <div className="auth-error">{errorMsg}</div>}
 
-          <button className="btn-glow" style={{ width: '100%', justifyContent: 'center', marginTop: 4 }} disabled={loading}>
-            {loading && <Loader2 size={15} className="spin" />}
-            {mode === 'login' ? '立即登录' : '创建账号并开启云同步'}
+          <button type="submit" className="btn-primary auth-submit-btn" disabled={loading}>
+            {loading && <Loader2 size={14} className="spin" />}
+            {mode === 'login' ? '继续登录' : '完成注册并登录'}
           </button>
         </form>
 
-        <div className="auth-foot">
-          不登录也可继续作为游客免费搜歌与试听；登录后解锁多端歌单、播放历史沉淀与个人听歌统计。
-        </div>
+        <div className="auth-foot">双 Token 会话自动保活 · 游客模式同样支持四源无损试听</div>
       </div>
     </div>
   );

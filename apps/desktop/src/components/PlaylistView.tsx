@@ -4,7 +4,7 @@
  * 职责：
  *   - 展示系统默认「我喜欢的音乐」及全部自建歌单；
  *   - 支持新建歌单、删除自建歌单、查看歌单曲目、点播与移出曲目；
- *   - 未登录时提供精致引导入口。
+ *   - 统一采用 MusicFree 碳黑与暖金工业声学视觉体系。
  * =============================================================================
  */
 
@@ -84,15 +84,17 @@ export function PlaylistView({
 
   if (!user) {
     return (
-      <div className="panel-card" style={{ alignItems: 'center', padding: 52, maxWidth: '100%' }}>
-        <ListMusic size={34} color="#60a5fa" />
-        <div style={{ fontSize: 16, fontWeight: 700 }}>登录后管理个人歌单与云端曲库</div>
-        <div style={{ fontSize: 13, color: 'var(--text-2)', textAlign: 'center', maxWidth: 440 }}>
-          所有歌单与收藏曲目将按用户严格隔离存储至数据库（<code className="mono">tracks</code> +{' '}
-          <code className="mono">playlists</code>），支持多端同步与防越权校验。
+      <div className="empty-stage">
+        <div className="empty-icon">
+          <ListMusic size={24} />
         </div>
-        <button className="btn-glow" onClick={onOpenAuth}>
-          立即登录 / 注册
+        <div className="empty-title">管理你的私人歌单与无损曲库</div>
+        <div className="empty-desc">
+          登录后，所有歌单与曲目将按账号独立持久化至数据库（<code className="mono">tracks</code> +{' '}
+          <code className="mono">playlists</code>），支持跨设备同步与权限隔离。
+        </div>
+        <button className="btn-primary" onClick={onOpenAuth}>
+          登录 MusicFree ID
         </button>
       </div>
     );
@@ -141,12 +143,14 @@ export function PlaylistView({
 
   return (
     <div className="playlist-layout">
-      {/* 左侧歌单列表 */}
+      {/* 左侧歌单索引栏 */}
       <div className="playlist-col">
         <div className="playlist-col-head">
-          <span style={{ fontWeight: 700, fontSize: 14 }}>我的歌单 ({playlists.length})</span>
+          <span className="section-heading">
+            我的歌单 <span className="mono muted-count">{playlists.length}</span>
+          </span>
           <button className="btn-soft" onClick={() => setCreating((v) => !v)}>
-            <FolderPlus size={14} />
+            <FolderPlus size={13} />
             新建
           </button>
         </div>
@@ -169,7 +173,7 @@ export function PlaylistView({
               placeholder="简介（选填）"
             />
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="submit" className="btn-glow" style={{ height: 32, flex: 1, justifyContent: 'center' }}>
+              <button type="submit" className="btn-primary" style={{ height: 32, flex: 1, justifyContent: 'center' }}>
                 确认创建
               </button>
               <button type="button" className="btn-soft" style={{ height: 32 }} onClick={() => setCreating(false)}>
@@ -186,8 +190,12 @@ export function PlaylistView({
               className={`pl-item ${pl.id === selectedId ? 'active' : ''}`}
               onClick={() => setSelectedId(pl.id)}
             >
-              <div className="pl-icon">
-                {pl.is_favorite ? <Heart size={16} color="#fb7185" fill="#fb7185" /> : <ListMusic size={16} color="#60a5fa" />}
+              <div className={`pl-icon ${pl.is_favorite ? 'fav' : ''}`}>
+                {pl.is_favorite ? (
+                  <Heart size={15} fill="currentColor" />
+                ) : (
+                  <ListMusic size={15} />
+                )}
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="t-name">{pl.name}</div>
@@ -219,13 +227,14 @@ export function PlaylistView({
           <>
             <div className="pl-detail-head">
               <div>
-                <div style={{ fontSize: 19, fontWeight: 750 }}>{activePlaylist.name}</div>
-                <div style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 4 }}>
-                  {activePlaylist.description || '在「发现与检索」中点击任意歌曲右侧 + 号即可加入歌单'}
+                <div className="eyebrow-tag">{activePlaylist.is_favorite ? 'SYSTEM FAVORITES' : 'CUSTOM PLAYLIST'}</div>
+                <div className="pl-detail-title">{activePlaylist.name}</div>
+                <div className="pl-detail-desc">
+                  {activePlaylist.description || '在「发现与检索」中点击任意歌曲右侧 + 号即可加入该歌单'}
                 </div>
               </div>
               {playableTracks.length > 0 && (
-                <button className="btn-glow" onClick={() => onPlayList(playableTracks, 0)}>
+                <button className="btn-primary" onClick={() => onPlayList(playableTracks, 0)}>
                   <Play size={14} fill="currentColor" />
                   播放全部
                 </button>
@@ -233,45 +242,55 @@ export function PlaylistView({
             </div>
 
             {playableTracks.length === 0 ? (
-              <div className="panel-card" style={{ alignItems: 'center', padding: 44, maxWidth: '100%' }}>
-                <Disc3 size={28} color="#64748b" />
-                <div style={{ fontSize: 13, color: 'var(--text-2)' }}>这个歌单还是空的，快去搜几首无损歌加进来吧</div>
+              <div className="empty-stage compact">
+                <Disc3 size={24} className="muted-icon" />
+                <div className="empty-desc">这个歌单目前还没有曲目，去发现页挑选几首加入吧</div>
               </div>
             ) : (
-              <div className="track-list">
-                {playableTracks.map((t, i) => (
-                  <div
-                    key={t.id}
-                    className={`track-card ${currentTrackId === t.id ? 'active' : ''}`}
-                    onClick={() => onPlayList(playableTracks, i)}
-                  >
-                    <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
-                    <div className="cover-wrap">
-                      {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={18} color="#64748b" />}
+              <div className="track-table">
+                <div className="track-header">
+                  <span style={{ textAlign: 'center' }}>#</span>
+                  <span />
+                  <span>曲目</span>
+                  <span>专辑</span>
+                  <span>音质</span>
+                  <span>音源</span>
+                  <span>时长</span>
+                  <span />
+                </div>
+                <div className="track-list">
+                  {playableTracks.map((t, i) => (
+                    <div
+                      key={t.id}
+                      className={`track-card ${currentTrackId === t.id ? 'active' : ''}`}
+                      onClick={() => onPlayList(playableTracks, i)}
+                    >
+                      <div className="track-idx">{String(i + 1).padStart(2, '0')}</div>
+                      <div className="cover-wrap">
+                        {t.cover_url ? <img src={t.cover_url} alt="" /> : <Disc3 size={17} className="muted-icon" />}
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="t-name">{t.title}</div>
+                        <div className="t-sub">{t.artists}</div>
+                      </div>
+                      <div className="t-album">{t.album || '—'}</div>
+                      <div>
+                        <span className="q-pill q-lossless">{t.quality_label}</span>
+                      </div>
+                      <div className="src-tag">{t.source.toUpperCase()}</div>
+                      <div className="mono track-time">{formatMs(t.duration_ms)}</div>
+                      <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="icon-btn"
+                          title="移出歌单"
+                          onClick={() => handleRemoveTrack(t.id, t.title)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div className="t-name">{t.title}</div>
-                      <div className="t-sub">{t.artists}</div>
-                    </div>
-                    <div className="t-album">{t.album || '—'}</div>
-                    <div>
-                      <span className="q-pill q-lossless">{t.quality_label}</span>
-                    </div>
-                    <div className="src-tag">{t.source.toUpperCase()}</div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                      {formatMs(t.duration_ms)}
-                    </div>
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="icon-btn"
-                        title="移出歌单"
-                        onClick={() => handleRemoveTrack(t.id, t.title)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
           </>
