@@ -46,6 +46,7 @@ import {
   type UserAiConfig,
 } from '../lib/aiConfig';
 import { AiConfigModal } from './AiConfigModal';
+import { ArtistLinks } from './ArtistLinks';
 
 interface AiStudioViewProps {
   user: UserProfile | null;
@@ -54,6 +55,7 @@ interface AiStudioViewProps {
   favIdSet: Set<string>;
   onPlayList: (tracks: Track[], index: number) => void;
   onSearchKeyword: (keyword: string) => void;
+  onOpenArtist: (name: string) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddMenu: (e: React.MouseEvent, track: Track) => void;
   onRefreshPlaylists: () => Promise<void>;
@@ -114,6 +116,7 @@ export function AiStudioView({
   favIdSet,
   onPlayList,
   onSearchKeyword,
+  onOpenArtist,
   onToggleFavorite,
   onOpenAddMenu,
   onRefreshPlaylists,
@@ -598,7 +601,7 @@ export function AiStudioView({
                                       <span className={qualityInlineClass(track.quality_label)}>
                                         {track.quality_label}
                                       </span>
-                                      <span className="t-sub">{track.artists}</span>
+                                      <ArtistLinks artists={track.artists} onOpenArtist={onOpenArtist} />
                                     </div>
                                   </div>
 

@@ -316,6 +316,57 @@ pub struct AiChatMessage {
     pub created_at: DateTime<Utc>,
 }
 
+/// 歌手搜索卡片（用于搜索页直达卡片与相关推荐）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistCard {
+    pub id: String,
+    pub name: String,
+    pub alias: String,
+    pub avatar_url: Option<String>,
+    pub music_count: u64,
+    pub album_count: u64,
+}
+
+/// 歌手发行专辑概览卡片
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlbumSummary {
+    pub id: String,
+    pub name: String,
+    pub artist_name: String,
+    pub cover_url: Option<String>,
+    pub publish_year: String,
+    pub publish_date: String,
+    pub track_count: u64,
+    pub company: String,
+}
+
+/// 真实歌手主页全量数据（高清写真 + 官方简介 + 热门 50 单曲 + 真实发行专辑墙）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistDetail {
+    pub id: String,
+    pub name: String,
+    pub alias: String,
+    pub avatar_url: Option<String>,
+    pub cover_url: Option<String>,
+    pub brief_desc: String,
+    pub music_count: u64,
+    pub album_count: u64,
+    pub hot_tracks: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+}
+
+/// 单张专辑完整详情（含整张专辑的全部真实可播曲目）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlbumDetail {
+    pub id: String,
+    pub name: String,
+    pub artist_name: String,
+    pub cover_url: Option<String>,
+    pub publish_date: String,
+    pub description: String,
+    pub tracks: Vec<Track>,
+}
+
 /// 统一 REST API 响应信封（全站所有 JSON 接口必须遵守）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse<T> {

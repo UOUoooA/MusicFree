@@ -25,6 +25,7 @@ import {
   Loader2,
   LogOut,
   Maximize2,
+  Mic2,
   Minus,
   Pause,
   Play,
@@ -44,6 +45,8 @@ import {
   X,
 } from 'lucide-react';
 import { AiStudioView } from './components/AiStudioView';
+import { ArtistLinks } from './components/ArtistLinks';
+import { ArtistView } from './components/ArtistView';
 import { AuthModal } from './components/AuthModal';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
@@ -56,6 +59,8 @@ import {
   getServerBaseUrl,
   setOnAuthExpired,
   setServerBaseUrl,
+  type ArtistCard,
+  type ArtistDetail,
   type DiscoverPayload,
   type FavoriteRecord,
   type HealthStatus,
@@ -67,8 +72,8 @@ import {
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
 
-/** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，不再占用左侧导航） */
-type Tab = 'discover' | 'search' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
+/** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页） */
+type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
 
 /** 播放器循环与随机模式 */
 type PlayMode = 'loop' | 'single' | 'shuffle';
@@ -111,12 +116,20 @@ function formatTotalDuration(tracks: Track[]): string {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('discover');
+  const [navHistory, setNavHistory] = useState<Tab[]>([]);
   const [query, setQuery] = useState('');
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
   const [selectedSources, setSelectedSources] = useState<MusicSource[]>(['netease', 'qq', 'kuwo', 'migu']);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [searchArtists, setSearchArtists] = useState<ArtistCard[]>([]);
   const [sourceStats, setSourceStats] = useState<SourceSearchStat[]>([]);
   const [searching, setSearching] = useState(false);
+
+  // 真实歌手主页状态（含并发请求序号防竞态覆盖）
+  const [artistDetail, setArtistDetail] = useState<ArtistDetail | null>(null);
+  const [artistLoading, setArtistLoading] = useState(false);
+  const [artistError, setArtistError] = useState<string | null>(null);
+  const artistReqSeqRef = useRef(0);
 
   // 发现页真实三层唱片画廊数据与「换一批」批次索引
   const [discoverData, setDiscoverData] = useState<DiscoverPayload | null>(null);
@@ -346,20 +359,99 @@ export default function App() {
       });
   }, []);
 
-  /** 并发检索并切入搜索结果页 */
+  /** 跳转到目标主视图并压入历史栈，便于左上角 `<` 精准回退 */
+  const navigateTo = useCallback((nextTab: Tab) => {
+    setLyricsOpen(false);
+    setTab((cur) => {
+      if (cur !== nextTab) {
+        setNavHistory((hist) => [...hist.slice(-15), cur]);
+      }
+      return nextTab;
+    });
+  }, []);
+
+  /** 顶部 `<` 返回按钮：优先沿浏览历史栈后退，栈空则返回发现页 */
+  const navigateBack = () => {
+    setLyricsOpen(false);
+    if (navHistory.length > 0) {
+      const prev = navHistory[navHistory.length - 1];
+      setNavHistory((hist) => hist.slice(0, -1));
+      setTab(prev);
+    } else if (tab !== 'discover') {
+      setTab('discover');
+    }
+  };
+
+  /** 按歌手 ID 打开真实歌手主页 */
+  const openArtistById = useCallback(
+    async (artistId: string) => {
+      const seq = ++artistReqSeqRef.current;
+      navigateTo('artist');
+      setArtistLoading(true);
+      setArtistError(null);
+      setArtistDetail(null);
+      try {
+        const res = await api.artists.byId(artistId);
+        if (seq !== artistReqSeqRef.current) return;
+        if (res.data) setArtistDetail(res.data);
+      } catch (err) {
+        if (seq !== artistReqSeqRef.current) return;
+        setArtistError(err instanceof ApiError ? err.message : '加载歌手档案失败');
+      } finally {
+        if (seq === artistReqSeqRef.current) setArtistLoading(false);
+      }
+    },
+    [navigateTo],
+  );
+
+  /** 按歌手名打开真实歌手主页（供全站任意曲目歌手名一键直达） */
+  const openArtistByName = useCallback(
+    async (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const seq = ++artistReqSeqRef.current;
+      navigateTo('artist');
+      setArtistLoading(true);
+      setArtistError(null);
+      setArtistDetail(null);
+      try {
+        const res = await api.artists.byName(clean);
+        if (seq !== artistReqSeqRef.current) return;
+        if (res.data) setArtistDetail(res.data);
+      } catch (err) {
+        if (seq !== artistReqSeqRef.current) return;
+        setArtistError(err instanceof ApiError ? err.message : `未找到歌手「${clean}」`);
+      } finally {
+        if (seq === artistReqSeqRef.current) setArtistLoading(false);
+      }
+    },
+    [navigateTo],
+  );
+
+  /** 并发检索歌曲与相关真实歌手卡片，并切入搜索结果页 */
   const doSearch = async (kw?: string, overrideSources?: MusicSource[]) => {
     const target = (kw ?? query).trim();
     const sourcesToUse = overrideSources ?? selectedSources;
     if (!target || sourcesToUse.length === 0) return;
     if (kw !== undefined) setQuery(kw);
     setActiveSearchQuery(target);
-    setTab('search');
+    navigateTo('search');
     setSearching(true);
     try {
-      const res = await api.search(target, sourcesToUse);
-      if (res.code === 0 && res.data) {
-        setTracks(res.data.tracks);
-        setSourceStats(res.data.source_stats);
+      const [trackRes, artistRes] = await Promise.allSettled([
+        api.search(target, sourcesToUse),
+        api.artists.search(target, 5),
+      ]);
+      if (trackRes.status === 'fulfilled' && trackRes.value.code === 0 && trackRes.value.data) {
+        setTracks(trackRes.value.data.tracks);
+        setSourceStats(trackRes.value.data.source_stats);
+      } else if (trackRes.status === 'rejected') {
+        throw trackRes.reason;
+      }
+      if (artistRes.status === 'fulfilled' && artistRes.value.code === 0 && artistRes.value.data) {
+        setSearchArtists(artistRes.value.data);
+      } else {
+        setSearchArtists([]);
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -854,10 +946,10 @@ export default function App() {
           <header className="stage-topbar" data-tauri-drag-region>
             <div className="cmd-search-wrap" data-tauri-drag-region>
               <button
-                className={`nav-back-btn ${tab !== 'discover' ? 'active' : ''}`}
-                disabled={tab === 'discover'}
-                onClick={() => setTab('discover')}
-                title="返回发现"
+                className={`nav-back-btn ${navHistory.length > 0 || tab !== 'discover' ? 'active' : ''}`}
+                disabled={navHistory.length === 0 && tab === 'discover'}
+                onClick={navigateBack}
+                title="返回上一页"
               >
                 <ChevronLeft size={18} />
               </button>
@@ -1026,13 +1118,31 @@ export default function App() {
                 favIdSet={favIdSet}
                 onPlayList={playTrackList}
                 onExploreTopic={(kw) => doSearch(kw)}
+                onOpenArtist={openArtistByName}
                 onRefreshBatch={handleRefreshDiscover}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
               />
             )}
 
-            {/* 独立搜索结果视图 */}
+            {/* 真实歌手主页 */}
+            {tab === 'artist' && (
+              <ArtistView
+                artist={artistDetail}
+                loading={artistLoading}
+                errorMsg={artistError}
+                currentTrackId={currentTrack?.id}
+                playing={playing}
+                favIdSet={favIdSet}
+                onPlayList={playTrackList}
+                onToggleFavorite={toggleFavorite}
+                onOpenAddMenu={openPlaylistPicker}
+                onOpenArtist={openArtistByName}
+                onNotify={showToast}
+              />
+            )}
+
+            {/* 独立搜索结果视图（含相关歌手直达卡片） */}
             {tab === 'search' && (
               <div className="search-stage">
                 <div className="search-stage-head">
@@ -1064,6 +1174,33 @@ export default function App() {
                     })}
                   </div>
                 </div>
+
+                {/* 相关歌手圆形头像直达卡 */}
+                {searchArtists.length > 0 && (
+                  <div className="search-artists-strip">
+                    {searchArtists.map((ar) => (
+                      <button
+                        key={ar.id}
+                        className="artist-hit-card"
+                        onClick={() => openArtistById(ar.id)}
+                      >
+                        <div className="artist-hit-avatar">
+                          {ar.avatar_url ? (
+                            <img src={ar.avatar_url} alt={ar.name} loading="lazy" />
+                          ) : (
+                            <Mic2 size={22} className="muted-icon" />
+                          )}
+                        </div>
+                        <div style={{ minWidth: 0, textAlign: 'left' }}>
+                          <div className="artist-hit-name">{ar.name}</div>
+                          <div className="artist-hit-meta">
+                            歌手 · 单曲 {ar.music_count} · 专辑 {ar.album_count}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {searching && tracks.length === 0 ? (
                   <div className="empty-stage compact">
@@ -1125,7 +1262,7 @@ export default function App() {
                                 <div className="t-name">{t.title}</div>
                                 <div className="t-sub-row">
                                   <span className={qualityInlineClass(t.quality_label)}>{t.quality_label}</span>
-                                  <span className="t-sub">{t.artists}</span>
+                                  <ArtistLinks artists={t.artists} onOpenArtist={openArtistByName} />
                                 </div>
                               </div>
                             </div>
@@ -1153,6 +1290,7 @@ export default function App() {
                 onSelectPlaylist={setSelectedPlaylistId}
                 onRefreshPlaylists={refreshUserPlaylists}
                 onPlayList={playTrackList}
+                onOpenArtist={openArtistByName}
                 onOpenAuth={() => setAuthOpen(true)}
                 onNotify={showToast}
               />
@@ -1259,7 +1397,7 @@ export default function App() {
                                 <div className="t-name">{t.title}</div>
                                 <div className="t-sub-row">
                                   <span className={qualityInlineClass(t.quality_label)}>{t.quality_label}</span>
-                                  <span className="t-sub">{t.artists}</span>
+                                  <ArtistLinks artists={t.artists} onOpenArtist={openArtistByName} />
                                 </div>
                               </div>
                             </div>
@@ -1281,6 +1419,7 @@ export default function App() {
                 user={user}
                 refreshTick={historyRefreshTick}
                 onPlayList={playTrackList}
+                onOpenArtist={openArtistByName}
                 onOpenAuth={() => setAuthOpen(true)}
               />
             )}
@@ -1293,6 +1432,7 @@ export default function App() {
                 favIdSet={favIdSet}
                 onPlayList={playTrackList}
                 onSearchKeyword={(kw) => doSearch(kw)}
+                onOpenArtist={openArtistByName}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
                 onRefreshPlaylists={refreshUserPlaylists}
@@ -1502,7 +1642,11 @@ export default function App() {
             </div>
             <div style={{ minWidth: 0 }}>
               <div className="t-name">{currentTrack?.title || '未在播放'}</div>
-              <div className="t-sub">{currentTrack ? currentTrack.artists : '选择一首歌开始聆听'}</div>
+              {currentTrack ? (
+                <ArtistLinks artists={currentTrack.artists} onOpenArtist={openArtistByName} />
+              ) : (
+                <div className="t-sub">选择一首歌开始聆听</div>
+              )}
             </div>
           </div>
 

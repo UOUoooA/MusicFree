@@ -19,7 +19,8 @@ use axum::{
     Json, Router,
 };
 use musicfree_types::{
-    ApiResponse, DiscoverPayload, LyricPayload, MusicSource, SearchResult, SourceInfo,
+    AlbumDetail, ApiResponse, ArtistCard, ArtistDetail, DiscoverPayload, LyricPayload, MusicSource,
+    SearchResult, SourceInfo,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ use crate::error::{AppError, AppResult};
 use crate::middleware::auth::OptionalAuthUser;
 use crate::middleware::rate_limit::{check_rate_limit, resolve_subject};
 use crate::middleware::request_id::RequestId;
-use crate::services::discover_service;
+use crate::services::{artist_service, discover_service};
 use crate::state::AppState;
 
 /// 挂载音乐模块全部子路由
@@ -36,9 +37,81 @@ pub fn router() -> Router<AppState> {
         .route("/sources", get(list_sources))
         .route("/discover", get(discover_feed))
         .route("/search", get(search_tracks))
+        .route("/artists/search", get(search_artists))
+        .route("/artists/by-name", get(get_artist_by_name))
+        .route("/artists/{id}", get(get_artist_detail))
+        .route("/albums/{id}", get(get_album_detail))
         .route("/stream/{source}/{id}", get(resolve_stream))
         .route("/play/{source}/{id}", get(proxy_audio_stream))
         .route("/lyric/{source}/{id}", get(fetch_lyric))
+}
+
+#[derive(Debug, Deserialize)]
+struct ArtistSearchParams {
+    q: String,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArtistByNameParams {
+    name: String,
+}
+
+/// GET /api/v1/music/artists/search：搜索真实歌手卡片
+async fn search_artists(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    Query(params): Query<ArtistSearchParams>,
+) -> AppResult<Json<ApiResponse<Vec<ArtistCard>>>> {
+    let start = Instant::now();
+    let (list, cache_hit) =
+        artist_service::search_artists(&state, &params.q, params.limit.unwrap_or(5)).await?;
+    Ok(Json(
+        ApiResponse::ok(list, start.elapsed().as_millis() as u64, cache_hit)
+            .with_request_id(req_id.0),
+    ))
+}
+
+/// GET /api/v1/music/artists/by-name?name=陶喆：按歌手名智能匹配并直达真实歌手主页
+async fn get_artist_by_name(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    Query(params): Query<ArtistByNameParams>,
+) -> AppResult<Json<ApiResponse<ArtistDetail>>> {
+    let start = Instant::now();
+    let (detail, cache_hit) = artist_service::get_artist_by_name(&state, &params.name).await?;
+    Ok(Json(
+        ApiResponse::ok(detail, start.elapsed().as_millis() as u64, cache_hit)
+            .with_request_id(req_id.0),
+    ))
+}
+
+/// GET /api/v1/music/artists/{id}：按歌手 ID 获取完整歌手主页
+async fn get_artist_detail(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ApiResponse<ArtistDetail>>> {
+    let start = Instant::now();
+    let (detail, cache_hit) = artist_service::get_artist_detail(&state, &id).await?;
+    Ok(Json(
+        ApiResponse::ok(detail, start.elapsed().as_millis() as u64, cache_hit)
+            .with_request_id(req_id.0),
+    ))
+}
+
+/// GET /api/v1/music/albums/{id}：获取单张发行专辑的全部真实曲目
+async fn get_album_detail(
+    State(state): State<AppState>,
+    Extension(req_id): Extension<RequestId>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ApiResponse<AlbumDetail>>> {
+    let start = Instant::now();
+    let (detail, cache_hit) = artist_service::get_album_detail(&state, &id).await?;
+    Ok(Json(
+        ApiResponse::ok(detail, start.elapsed().as_millis() as u64, cache_hit)
+            .with_request_id(req_id.0),
+    ))
 }
 
 /// 发现页查询参数：`?batch=0` 支持前端点击「换一批」轮换精选歌单墙

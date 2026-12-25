@@ -9,6 +9,7 @@
 
 import { Disc3, Heart, Play, Plus, RefreshCw } from 'lucide-react';
 import type { DiscoverPayload, Track } from '../lib/api';
+import { ArtistLinks } from './ArtistLinks';
 
 interface DiscoverViewProps {
   data: DiscoverPayload | null;
@@ -18,6 +19,7 @@ interface DiscoverViewProps {
   favIdSet: Set<string>;
   onPlayList: (tracks: Track[], index: number) => void;
   onExploreTopic: (query: string) => void;
+  onOpenArtist: (name: string) => void;
   onRefreshBatch: () => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddMenu: (e: React.MouseEvent, track: Track) => void;
@@ -38,6 +40,7 @@ export function DiscoverView({
   favIdSet,
   onPlayList,
   onExploreTopic,
+  onOpenArtist,
   onRefreshBatch,
   onToggleFavorite,
   onOpenAddMenu,
@@ -166,7 +169,7 @@ export function DiscoverView({
             <div
               key={shelf.id}
               className="shelf-card"
-              onClick={() => onExploreTopic(shelf.query)}
+              onClick={() => onOpenArtist(shelf.query)}
             >
               <div className="shelf-cover">
                 {shelf.cover_url ? (
@@ -243,9 +246,7 @@ export function DiscoverView({
                     <div className="t-name">{track.title}</div>
                     <div className="quick-meta">
                       <span className={qualityInlineClass(track.quality_label)}>{track.quality_label}</span>
-                      <span className="t-sub" style={{ marginTop: 0 }}>
-                        {track.artists}
-                      </span>
+                      <ArtistLinks artists={track.artists} onOpenArtist={onOpenArtist} />
                     </div>
                   </div>
 

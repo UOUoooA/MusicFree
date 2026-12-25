@@ -77,6 +77,53 @@ export interface DiscoverPayload {
   quick_picks: Track[];
 }
 
+/** 真实歌手卡片（用于搜索页直达卡片） */
+export interface ArtistCard {
+  id: string;
+  name: string;
+  alias: string;
+  avatar_url?: string | null;
+  music_count: number;
+  album_count: number;
+}
+
+/** 歌手发行专辑概览卡片 */
+export interface AlbumSummary {
+  id: string;
+  name: string;
+  artist_name: string;
+  cover_url?: string | null;
+  publish_year: string;
+  publish_date: string;
+  track_count: number;
+  company: string;
+}
+
+/** 真实歌手主页全量数据 */
+export interface ArtistDetail {
+  id: string;
+  name: string;
+  alias: string;
+  avatar_url?: string | null;
+  cover_url?: string | null;
+  brief_desc: string;
+  music_count: number;
+  album_count: number;
+  hot_tracks: Track[];
+  albums: AlbumSummary[];
+}
+
+/** 单张发行专辑完整详情（含整张专辑真实曲目） */
+export interface AlbumDetail {
+  id: string;
+  name: string;
+  artist_name: string;
+  cover_url?: string | null;
+  publish_date: string;
+  description: string;
+  tracks: Track[];
+}
+
 /** 收藏或歌单内曲目记录 */
 export interface FavoriteRecord {
   track_id: string;
@@ -419,6 +466,22 @@ export const api = {
       limit: '10',
     });
     return request<SearchResult>(`/api/v1/music/search?${params.toString()}`, { signal });
+  },
+
+  /** 真实歌手与发行专辑接口（后端自带 1 小时二级缓存） */
+  artists: {
+    search: (q: string, limit = 5) =>
+      request<ArtistCard[]>(
+        `/api/v1/music/artists/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+      ),
+
+    byId: (id: string) => request<ArtistDetail>(`/api/v1/music/artists/${encodeURIComponent(id)}`),
+
+    byName: (name: string) =>
+      request<ArtistDetail>(`/api/v1/music/artists/by-name?name=${encodeURIComponent(name)}`),
+
+    album: (albumId: string) =>
+      request<AlbumDetail>(`/api/v1/music/albums/${encodeURIComponent(albumId)}`),
   },
 
   /** 拉取同步 LRC 歌词 */

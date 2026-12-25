@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use musicfree_types::{AudioQuality, MusicSource, Track};
+use chrono::{DateTime, Utc};
+use musicfree_types::{
+    AlbumDetail, AlbumSummary, ArtistCard, ArtistDetail, AudioQuality, MusicSource, Track,
+};
 use reqwest::Client;
 use serde_json::{json, Value};
 
@@ -16,6 +19,411 @@ pub struct NeteaseProvider {
 impl NeteaseProvider {
     pub fn new(client: Client) -> Self {
         Self { client }
+    }
+
+    /// 规范化网易云图片地址为 HTTPS 并附带高清尺寸参数，防止出现 http 混合加载或原图过大
+    fn normalize_pic(raw: Option<&str>, size_param: &str) -> Option<String> {
+        raw.map(str::trim)
+            .filter(|u| !u.is_empty() && (u.starts_with("http://") || u.starts_with("https://")))
+            .map(|u| {
+                let https = u.replace("http://", "https://");
+                if https.contains("?param=") {
+                    https
+                } else {
+                    format!("{https}?param={size_param}")
+                }
+            })
+    }
+
+    /// 将毫秒级发行时间戳转为 (年份, 完整日期 YYYY-MM-DD)
+    fn format_publish_time(ts_ms: i64) -> (String, String) {
+        if ts_ms <= 0 {
+            return (String::new(), String::new());
+        }
+        DateTime::<Utc>::from_timestamp_millis(ts_ms)
+            .map(|dt| {
+                (
+                    dt.format("%Y").to_string(),
+                    dt.format("%Y-%m-%d").to_string(),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// 统一解析网易云单曲 JSON（兼容搜索结果、歌手 hotSongs 与专辑 songs 三种响应结构）
+    fn parse_song_node(
+        s: &Value,
+        fallback_album_name: Option<&str>,
+        fallback_cover: Option<&str>,
+    ) -> Option<Track> {
+        let id_num = s.get("id").and_then(|v| v.as_u64())?;
+        let source_id = id_num.to_string();
+        let title = clean_text(s.get("name").and_then(|v| v.as_str()).unwrap_or("未知曲目"));
+
+        let artists_arr = s
+            .get("ar")
+            .or_else(|| s.get("artists"))
+            .and_then(|v| v.as_array());
+        let artists = clean_text(
+            &artists_arr
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                })
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| "未知歌手".to_string()),
+        );
+
+        let album_raw = s
+            .pointer("/al/name")
+            .or_else(|| s.pointer("/album/name"))
+            .and_then(|v| v.as_str())
+            .or(fallback_album_name)
+            .unwrap_or("");
+        let album = clean_text(album_raw);
+
+        let cover_raw = s
+            .pointer("/al/picUrl")
+            .or_else(|| s.pointer("/album/picUrl"))
+            .and_then(|v| v.as_str())
+            .or(fallback_cover);
+        let cover_url = Self::normalize_pic(cover_raw, "500y500");
+
+        let duration_ms = s
+            .get("dt")
+            .or_else(|| s.get("duration"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        let (quality, br, ext) = if s.get("hr").map(|v| !v.is_null()).unwrap_or(false) {
+            (AudioQuality::HiRes, Some(1800), "flac")
+        } else if s.get("sq").map(|v| !v.is_null()).unwrap_or(false) {
+            (AudioQuality::Lossless, Some(960), "flac")
+        } else if s.get("h").map(|v| !v.is_null()).unwrap_or(false) {
+            (AudioQuality::High, Some(320), "mp3")
+        } else {
+            (AudioQuality::Standard, Some(128), "mp3")
+        };
+
+        Some(Track {
+            id: format!("netease:{source_id}"),
+            source: MusicSource::Netease,
+            source_id,
+            title,
+            artists,
+            album,
+            duration_ms,
+            cover_url,
+            stream_url: None,
+            quality,
+            quality_label: quality.label().to_string(),
+            bitrate_kbps: br,
+            ext: ext.to_string(),
+        })
+    }
+
+    /// 搜索真实歌手列表（返回头像、英文别名、单曲数与专辑数）
+    pub async fn search_artists(
+        &self,
+        keyword: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistCard>, CoreError> {
+        let kw = keyword.trim();
+        if kw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!(
+            "https://music.163.com/api/search/get/web?s={}&type=100&limit={}",
+            urlencoding::encode(kw),
+            limit.clamp(1, 20)
+        );
+        let resp: Value = self
+            .client
+            .get(&url)
+            .header("Referer", "https://music.163.com/")
+            .send()
+            .await?
+            .json()
+            .await?;
+
+        let Some(arr) = resp.pointer("/result/artists").and_then(|v| v.as_array()) else {
+            return Ok(Vec::new());
+        };
+
+        let mut list = Vec::with_capacity(arr.len());
+        for a in arr {
+            let Some(id_num) = a.get("id").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            let name = clean_text(a.get("name").and_then(|v| v.as_str()).unwrap_or("未知歌手"));
+            let alias = a
+                .get("alias")
+                .and_then(|v| v.as_array())
+                .map(|xs| {
+                    xs.iter()
+                        .filter_map(|x| x.as_str())
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                })
+                .unwrap_or_default();
+            let avatar_raw = a
+                .get("img1v1Url")
+                .or_else(|| a.get("picUrl"))
+                .and_then(|v| v.as_str());
+            let avatar_url = Self::normalize_pic(avatar_raw, "360y360");
+            let music_count = a.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
+            let album_count = a.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
+
+            list.push(ArtistCard {
+                id: id_num.to_string(),
+                name,
+                alias: clean_text(&alias),
+                avatar_url,
+                music_count,
+                album_count,
+            });
+        }
+        Ok(list)
+    }
+
+    /// 并发拉取真实歌手主页（高清写真 + 官方简介 + 50 首热度单曲 + 真实发行专辑墙）
+    pub async fn fetch_artist_detail(&self, artist_id: &str) -> Result<ArtistDetail, CoreError> {
+        let clean_id = artist_id.trim();
+        let detail_url = format!("https://music.163.com/api/v1/artist/{clean_id}");
+        let albums_url = format!("https://music.163.com/api/artist/albums/{clean_id}?limit=18");
+
+        let detail_fut = async {
+            self.client
+                .get(&detail_url)
+                .header("Referer", "https://music.163.com/")
+                .send()
+                .await?
+                .json::<Value>()
+                .await
+        };
+        let albums_fut = async {
+            self.client
+                .get(&albums_url)
+                .header("Referer", "https://music.163.com/")
+                .send()
+                .await?
+                .json::<Value>()
+                .await
+        };
+
+        let (detail_res, albums_res) = tokio::join!(detail_fut, albums_fut);
+        let detail_json = detail_res?;
+        let Some(artist) = detail_json.get("artist").filter(|v| !v.is_null()) else {
+            return Err(CoreError::Parse(format!("未找到歌手档案: {clean_id}")));
+        };
+
+        let id = artist
+            .get("id")
+            .and_then(|v| v.as_u64())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| clean_id.to_string());
+        let name = clean_text(
+            artist
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知歌手"),
+        );
+        let alias = artist
+            .get("alias")
+            .and_then(|v| v.as_array())
+            .map(|xs| {
+                xs.iter()
+                    .filter_map(|x| x.as_str())
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            })
+            .unwrap_or_default();
+        let avatar_url = Self::normalize_pic(
+            artist
+                .get("img1v1Url")
+                .or_else(|| artist.get("picUrl"))
+                .and_then(|v| v.as_str()),
+            "500y500",
+        );
+        let cover_url = Self::normalize_pic(
+            artist
+                .get("picUrl")
+                .or_else(|| artist.get("img1v1Url"))
+                .and_then(|v| v.as_str()),
+            "960y640",
+        );
+        let brief_desc = artist
+            .get("briefDesc")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let music_count = artist
+            .get("musicSize")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let album_count = artist
+            .get("albumSize")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        let hot_tracks: Vec<Track> = detail_json
+            .get("hotSongs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| Self::parse_song_node(s, None, None))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let albums: Vec<AlbumSummary> = albums_res
+            .ok()
+            .and_then(|v| v.get("hotAlbums").and_then(|a| a.as_array()).cloned())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|al| {
+                        let aid = al.get("id").and_then(|v| v.as_u64())?.to_string();
+                        let aname = clean_text(
+                            al.get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("未知专辑"),
+                        );
+                        let artist_name = clean_text(
+                            al.pointer("/artist/name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(&name),
+                        );
+                        let cover = Self::normalize_pic(
+                            al.get("picUrl").and_then(|v| v.as_str()),
+                            "500y500",
+                        );
+                        let ts = al.get("publishTime").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let (publish_year, publish_date) = Self::format_publish_time(ts);
+                        let track_count = al.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let company =
+                            clean_text(al.get("company").and_then(|v| v.as_str()).unwrap_or(""));
+                        Some(AlbumSummary {
+                            id: aid,
+                            name: aname,
+                            artist_name,
+                            cover_url: cover,
+                            publish_year,
+                            publish_date,
+                            track_count,
+                            company,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(ArtistDetail {
+            id,
+            name,
+            alias: clean_text(&alias),
+            avatar_url,
+            cover_url,
+            brief_desc,
+            music_count,
+            album_count,
+            hot_tracks,
+            albums,
+        })
+    }
+
+    /// 按歌手名称智能匹配最准确的真实歌手 ID 并拉取完整主页
+    pub async fn fetch_artist_by_name(&self, raw_name: &str) -> Result<ArtistDetail, CoreError> {
+        // 清理合作歌手后缀，只提取用户点击的目标艺人名
+        let clean_name = raw_name.trim();
+        let candidates = self.search_artists(clean_name, 8).await?;
+        let target_lower = clean_name.to_lowercase();
+
+        let best = candidates
+            .iter()
+            .find(|c| c.name.to_lowercase() == target_lower)
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|c| c.alias.to_lowercase().contains(&target_lower))
+            })
+            .or_else(|| candidates.first())
+            .ok_or_else(|| CoreError::Parse(format!("未找到歌手「{clean_name}」的档案")))?;
+
+        self.fetch_artist_detail(&best.id).await
+    }
+
+    /// 拉取单张真实专辑的完整详情与全部可播曲目
+    pub async fn fetch_album_detail(&self, album_id: &str) -> Result<AlbumDetail, CoreError> {
+        let clean_id = album_id.trim();
+        let url = format!("https://music.163.com/api/v1/album/{clean_id}");
+        let json: Value = self
+            .client
+            .get(&url)
+            .header("Referer", "https://music.163.com/")
+            .send()
+            .await?
+            .json()
+            .await?;
+
+        let Some(album) = json.get("album").filter(|v| !v.is_null()) else {
+            return Err(CoreError::Parse(format!("未找到专辑详情: {clean_id}")));
+        };
+
+        let id = album
+            .get("id")
+            .and_then(|v| v.as_u64())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| clean_id.to_string());
+        let name = clean_text(
+            album
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知专辑"),
+        );
+        let artist_name = clean_text(
+            album
+                .pointer("/artist/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知歌手"),
+        );
+        let raw_cover = album.get("picUrl").and_then(|v| v.as_str());
+        let cover_url = Self::normalize_pic(raw_cover, "600y600");
+        let ts = album
+            .get("publishTime")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let (_, publish_date) = Self::format_publish_time(ts);
+        let description = album
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let tracks: Vec<Track> = json
+            .get("songs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| Self::parse_song_node(s, Some(&name), raw_cover))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(AlbumDetail {
+            id,
+            name,
+            artist_name,
+            cover_url,
+            publish_date,
+            description,
+            tracks,
+        })
     }
 
     async fn try_url(&self, raw_url: &str) -> Option<(String, AudioQuality, String)> {

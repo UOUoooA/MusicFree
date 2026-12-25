@@ -21,6 +21,7 @@ import {
   type UserProfile,
 } from '../lib/api';
 import { formatMs } from '../lib/lrc';
+import { ArtistLinks } from './ArtistLinks';
 
 interface PlaylistViewProps {
   user: UserProfile | null;
@@ -31,6 +32,7 @@ interface PlaylistViewProps {
   onSelectPlaylist: (id: string | null) => void;
   onRefreshPlaylists: () => Promise<void>;
   onPlayList: (tracks: Track[], index: number) => void;
+  onOpenArtist: (name: string) => void;
   onOpenAuth: () => void;
   onNotify: (msg: string) => void;
 }
@@ -76,6 +78,7 @@ export function PlaylistView({
   onSelectPlaylist,
   onRefreshPlaylists,
   onPlayList,
+  onOpenArtist,
   onOpenAuth,
   onNotify,
 }: PlaylistViewProps) {
@@ -279,7 +282,7 @@ export function PlaylistView({
                       <div className="t-name">{t.title}</div>
                       <div className="t-sub-row">
                         <span className={qualityInlineClass(t.quality_label)}>{t.quality_label}</span>
-                        <span className="t-sub">{t.artists}</span>
+                        <ArtistLinks artists={t.artists} onOpenArtist={onOpenArtist} />
                       </div>
                     </div>
                   </div>

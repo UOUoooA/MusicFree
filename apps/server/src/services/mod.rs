@@ -5,6 +5,7 @@
 // =============================================================================
 
 pub mod ai_service;
+pub mod artist_service;
 pub mod auth_service;
 pub mod discover_service;
 pub mod history_service;

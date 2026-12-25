@@ -19,11 +19,13 @@ import {
   type UserProfile,
 } from '../lib/api';
 import { formatMs } from '../lib/lrc';
+import { ArtistLinks } from './ArtistLinks';
 
 interface HistoryViewProps {
   user: UserProfile | null;
   refreshTick: number;
   onPlayList: (tracks: Track[], index: number) => void;
+  onOpenArtist: (name: string) => void;
   onOpenAuth: () => void;
 }
 
@@ -42,7 +44,13 @@ function formatRelativeTime(iso: string): string {
   return `${Math.floor(diffSec / 86400)} 天前`;
 }
 
-export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: HistoryViewProps) {
+export function HistoryView({
+  user,
+  refreshTick,
+  onPlayList,
+  onOpenArtist,
+  onOpenAuth,
+}: HistoryViewProps) {
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [history, setHistory] = useState<PlayHistoryItem[]>([]);
 
@@ -141,7 +149,7 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
                   <span className={`mono rank-num ${idx === 0 ? 'top' : ''}`}>0{idx + 1}</span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="t-name">{t.title}</div>
-                    <div className="t-sub">{t.artists}</div>
+                    <ArtistLinks artists={t.artists} onOpenArtist={onOpenArtist} />
                   </div>
                   <span className="mono rank-count">{t.play_count} 次</span>
                 </div>
@@ -155,7 +163,13 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
               {stats.top_artists.map((a) => (
                 <div key={a.artist} className="artist-bar-item">
                   <div className="artist-bar-head">
-                    <span className="artist-bar-name">{a.artist}</span>
+                    <button
+                      type="button"
+                      className="artist-link artist-bar-name"
+                      onClick={() => onOpenArtist(a.artist)}
+                    >
+                      {a.artist}
+                    </button>
                     <span className="mono artist-bar-cnt">{a.play_count} 次</span>
                   </div>
                   <div className="bar-bg">
@@ -196,7 +210,7 @@ export function HistoryView({ user, refreshTick, onPlayList, onOpenAuth }: Histo
                     <div className="t-name">{h.title}</div>
                     <div className="t-sub-row">
                       <span className="q-tag">听了 {formatMs(h.played_ms)}</span>
-                      <span className="t-sub">{h.artists}</span>
+                      <ArtistLinks artists={h.artists} onOpenArtist={onOpenArtist} />
                     </div>
                   </div>
                 </div>

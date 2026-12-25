@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use musicfree_types::{
-    AudioQuality, LyricPayload, MusicSource, SearchResult, SourceInfo, SourceSearchStat, Track,
+    AlbumDetail, ArtistCard, ArtistDetail, AudioQuality, LyricPayload, MusicSource, SearchResult,
+    SourceInfo, SourceSearchStat, Track,
 };
 use reqwest::Client;
 
@@ -178,6 +179,38 @@ impl MusicEngine {
             lrc,
             tlyric,
         })
+    }
+
+    /// 搜索真实歌手列表（用于搜索页直达歌手卡片）
+    pub async fn search_artists(
+        &self,
+        keyword: &str,
+        limit: usize,
+    ) -> Result<Vec<ArtistCard>, CoreError> {
+        NeteaseProvider::new(self.client.clone())
+            .search_artists(keyword, limit)
+            .await
+    }
+
+    /// 按歌手 ID 并发拉取真实歌手主页（高清写真 + 官方简介 + 热门 50 单曲 + 专辑墙）
+    pub async fn fetch_artist_detail(&self, artist_id: &str) -> Result<ArtistDetail, CoreError> {
+        NeteaseProvider::new(self.client.clone())
+            .fetch_artist_detail(artist_id)
+            .await
+    }
+
+    /// 按歌手名字智能匹配并拉取完整歌手主页（支持全站点击任意歌手名一键直达）
+    pub async fn fetch_artist_by_name(&self, name: &str) -> Result<ArtistDetail, CoreError> {
+        NeteaseProvider::new(self.client.clone())
+            .fetch_artist_by_name(name)
+            .await
+    }
+
+    /// 拉取单张真实发行专辑的完整曲目与介绍
+    pub async fn fetch_album_detail(&self, album_id: &str) -> Result<AlbumDetail, CoreError> {
+        NeteaseProvider::new(self.client.clone())
+            .fetch_album_detail(album_id)
+            .await
     }
 }
 

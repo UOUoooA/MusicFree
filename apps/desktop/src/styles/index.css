@@ -3070,3 +3070,252 @@ body,
   gap: 10px;
   margin-top: 4px;
 }
+
+/* ================= 14. 真实歌手主页 & 全站歌手名点击直达 ================= */
+.artist-links-wrap {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+.artist-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.artist-sep {
+  color: var(--text-3);
+}
+
+/* 搜索结果页顶部的圆形头像歌手直达条 */
+.search-artists-strip {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.search-artists-strip::-webkit-scrollbar {
+  height: 4px;
+}
+.search-artists-strip::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+}
+
+.artist-hit-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 11px 16px 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  flex-shrink: 0;
+  min-width: 240px;
+  max-width: 310px;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.artist-hit-card:hover {
+  border-color: var(--border-hi);
+  background: var(--surface-2);
+  transform: translateY(-1px);
+}
+
+.artist-hit-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hi);
+  display: grid;
+  place-items: center;
+}
+.artist-hit-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.artist-hit-name {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist-hit-meta {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 歌手主页圆形大头像（清晰区分方形歌单/专辑视觉语言） */
+.artist-avatar-circle {
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.52);
+}
+.artist-avatar-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.artist-alias {
+  font-size: 15px;
+  color: var(--text-2);
+  margin-top: -4px;
+}
+
+.artist-skeleton-hero {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 20px 0 12px;
+}
+
+/* 三段式歌手子标签导航 */
+.artist-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+
+.artist-tab {
+  position: relative;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14.5px;
+  font-weight: 560;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: all 0.14s ease;
+}
+.artist-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.artist-tab.active {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+  font-weight: 660;
+}
+
+.artist-tab-cnt {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.artist-tab.active .artist-tab-cnt {
+  color: var(--text-2);
+}
+
+/* 专辑展开详情区 */
+.album-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.album-expanded-bar {
+  display: flex;
+  align-items: center;
+}
+
+.album-expanded-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 20px 22px;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.album-expanded-cover {
+  width: 156px;
+  height: 156px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+}
+.album-expanded-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.album-expanded-title {
+  font-size: 26px;
+  font-weight: 740;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.album-expanded-desc {
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.65;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 720px;
+}
+
+/* 歌手官方中文简介卡片 */
+.artist-bio-card {
+  max-width: 860px;
+  padding: 28px 30px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.artist-bio-para {
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--text-2);
+}
