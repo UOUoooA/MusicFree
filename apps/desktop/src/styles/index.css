@@ -1653,8 +1653,23 @@ body,
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   margin-bottom: 12px;
+}
+
+.lyric-trans-toggle {
+  min-width: 36px;
+  justify-content: center;
+  font-weight: 650;
+}
+.lyric-trans-toggle.active {
+  color: var(--ink-on-primary);
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+}
+.lyric-trans-toggle.active:hover {
+  color: var(--ink-on-primary);
+  background: #ffffff;
 }
 
 .lyric-theater {
@@ -1707,11 +1722,11 @@ body,
 
 .lyric-scroll {
   height: 100%;
-  max-height: 490px;
+  max-height: 510px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
   padding: 60px 12px;
   mask-image: linear-gradient(transparent, black 16%, black 84%, transparent);
 }
@@ -1719,19 +1734,39 @@ body,
   width: 0;
 }
 .lyric-item {
-  font-size: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   color: rgba(161, 161, 170, 0.42);
   cursor: pointer;
-  transition: all 0.24s ease;
-  line-height: 1.5;
+  transition: color 0.24s ease;
 }
 .lyric-item:hover {
   color: rgba(244, 244, 246, 0.82);
 }
-.lyric-item.active {
-  font-size: 25px;
+.lyric-text {
+  font-size: 18px;
+  line-height: 1.48;
+  transition: font-size 0.22s ease, color 0.22s ease;
+}
+.lyric-trans {
+  font-size: 14px;
+  line-height: 1.48;
+  color: rgba(161, 161, 170, 0.36);
+  transition: font-size 0.22s ease, color 0.22s ease;
+}
+.lyric-item:hover .lyric-trans {
+  color: rgba(244, 244, 246, 0.64);
+}
+.lyric-item.active .lyric-text {
+  font-size: 24px;
   font-weight: 700;
   color: var(--text);
+}
+.lyric-item.active .lyric-trans {
+  font-size: 16px;
+  font-weight: 500;
+  color: rgba(244, 244, 246, 0.78);
 }
 
 /* ================= 8. 通用面板、空态与按钮 ================= */

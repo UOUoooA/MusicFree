@@ -174,10 +174,12 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
+  const [showTranslation, setShowTranslation] = useState(true);
 
   const currentTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
   const favIdSet = useMemo(() => new Set(favorites.map((f) => f.track_id)), [favorites]);
   const activeLyricIdx = useMemo(() => findActiveLyricIndex(lyrics, currentTime), [lyrics, currentTime]);
+  const hasTranslation = useMemo(() => lyrics.some((l) => Boolean(l.trans)), [lyrics]);
 
   // 仅自建歌单（排除系统默认「我喜欢的音乐」，避免与「我的音乐 → 我喜欢的音乐」重复）
   const customPlaylists = useMemo(() => playlists.filter((p) => !p.is_favorite), [playlists]);
@@ -539,7 +541,7 @@ export default function App() {
     try {
       const lr = await api.lyric(target.source, target.source_id);
       if (lr.code === 0 && lr.data) {
-        setLyrics(parseLrc(lr.data.lrc));
+        setLyrics(parseLrc(lr.data.lrc, lr.data.tlyric));
       }
     } catch {
       /* 无同步歌词时忽略 */
@@ -1586,6 +1588,15 @@ export default function App() {
                   <ChevronDown size={16} />
                   收起歌词
                 </button>
+                {hasTranslation && (
+                  <button
+                    className={`btn-soft lyric-trans-toggle ${showTranslation ? 'active' : ''}`}
+                    onClick={() => setShowTranslation((v) => !v)}
+                    title={showTranslation ? '隐藏中文翻译' : '显示中文翻译'}
+                  >
+                    译
+                  </button>
+                )}
               </div>
               <div className="lyric-theater">
                 <div className="vinyl-card">
@@ -1621,7 +1632,8 @@ export default function App() {
                           }
                         }}
                       >
-                        {l.text}
+                        <div className="lyric-text">{l.text}</div>
+                        {showTranslation && l.trans && <div className="lyric-trans">{l.trans}</div>}
                       </div>
                     ))
                   )}
