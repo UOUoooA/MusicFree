@@ -95,7 +95,7 @@ export function AiConfigModal({ open, initialConfig, onClose, onSaved }: AiConfi
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
       } else {
-        setErrorMsg('无法连接本地服务，请确认后端已启动');
+        setErrorMsg('无法连接到音乐服务，请检查网络后稍后重试');
       }
     } finally {
       setTesting(false);

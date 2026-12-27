@@ -109,9 +109,9 @@ export function AuthModal({ open, onClose, onSuccess }: AuthModalProps) {
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        setErrorMsg(`[${err.code}] ${err.message}`);
+        setErrorMsg(err.message);
       } else {
-        setErrorMsg('无法连接到 Rust 后端服务，请确认 musicfree-server 正在运行');
+        setErrorMsg('无法连接到云端音乐服务，请检查网络后稍后重试');
       }
     } finally {
       setLoading(false);

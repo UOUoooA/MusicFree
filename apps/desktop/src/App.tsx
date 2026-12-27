@@ -55,8 +55,10 @@ import {
   api,
   ApiError,
   clearAuthTokens,
+  DEFAULT_SERVER_URL,
   getAccessToken,
   getServerBaseUrl,
+  resetServerBaseUrl,
   setOnAuthExpired,
   setServerBaseUrl,
   type ArtistCard,
@@ -150,6 +152,7 @@ export default function App() {
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [serverInput, setServerInput] = useState(getServerBaseUrl());
+  const [devServerUnlocked, setDevServerUnlocked] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // 播放器状态、播放模式与右侧播放队列抽屉
@@ -178,6 +181,10 @@ export default function App() {
 
   // 仅自建歌单（排除系统默认「我喜欢的音乐」，避免与「我的音乐 → 我喜欢的音乐」重复）
   const customPlaylists = useMemo(() => playlists.filter((p) => !p.is_favorite), [playlists]);
+
+  // 严格权限隔离：普通用户默认恒定连接线上服务且看不到节点配置，仅管理员（role === 'admin'）或开发者应急热键可修改
+  const isAdmin = user?.role === 'admin';
+  const canManageServer = isAdmin || devServerUnlocked;
 
   useEffect(() => {
     userRef.current = user;
@@ -298,9 +305,15 @@ export default function App() {
     if (tab === 'discover') {
       loadDiscover(discoverBatch, discoverHeroBatch);
     }
-    // 仅在切回发现页时按当前批次静默校对画像，避免翻页重复触发
+    if (tab !== 'backend' && devServerUnlocked) {
+      setDevServerUnlocked(false);
+    }
+    if (tab === 'backend' && !canManageServer) {
+      setTab('discover');
+    }
+    // 仅在视图切换或权限变化时校验，避免翻页重复触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+  }, [tab, canManageServer]);
 
   /** 点击页面空白处收起右上角账号菜单 */
   useEffect(() => {
@@ -310,9 +323,17 @@ export default function App() {
     return () => window.removeEventListener('click', onGlobalClick);
   }, [accountMenuOpen]);
 
-  /** 全局快捷键（Ctrl+K 搜索，Space 播放/暂停，Esc 关闭浮层） */
+  /** 全局快捷键（Ctrl+K 搜索，Space 播放/暂停，Esc 关闭浮层；隐藏管理员应急热键 Ctrl+Shift+Alt+N） */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setDevServerUnlocked(true);
+        setServerInput(getServerBaseUrl());
+        setLyricsOpen(false);
+        setTab('backend');
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -644,6 +665,8 @@ export default function App() {
     }
     setUser(null);
     setPlaylists([]);
+    setDevServerUnlocked(false);
+    if (tab === 'backend') setTab('discover');
     showToast(allDevices ? '已退出所有设备' : '已退出登录');
   };
 
@@ -1078,16 +1101,19 @@ export default function App() {
                         <BarChart3 size={15} />
                         <span>听歌统计</span>
                       </button>
-                      <button
-                        className="ap-item"
-                        onClick={() => {
-                          setTab('backend');
-                          setAccountMenuOpen(false);
-                        }}
-                      >
-                        <Server size={15} />
-                        <span>服务与节点设置</span>
-                      </button>
+                      {canManageServer && (
+                        <button
+                          className="ap-item"
+                          onClick={() => {
+                            setServerInput(getServerBaseUrl());
+                            setTab('backend');
+                            setAccountMenuOpen(false);
+                          }}
+                        >
+                          <Server size={15} />
+                          <span>服务与节点设置（管理员）</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="ap-divider" />
@@ -1463,33 +1489,61 @@ export default function App() {
               />
             )}
 
-            {/* 服务与节点设置（收纳在右上角头像菜单中，不打扰日常听歌） */}
-            {tab === 'backend' && (
+            {/* 管理员专属：服务与节点设置（普通用户完全不可见、不可修改，恒定连接线上云端） */}
+            {tab === 'backend' && canManageServer && (
               <div className="panel-card">
                 <div className="panel-title">
                   <Server size={20} />
-                  服务与节点设置
+                  服务与节点设置（管理员专属）
                 </div>
                 <div className="panel-desc">
-                  默认连接本机服务，未来部署云端服务器后可在此一键切换服务器地址。
+                  所有客户端默认固定连接云端线上服务（{DEFAULT_SERVER_URL}），仅管理员可在此切换调试节点或恢复默认线上节点。
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input
                     className="field-input"
                     value={serverInput}
                     onChange={(e) => setServerInput(e.target.value)}
-                    placeholder="http://127.0.0.1:3080"
+                    placeholder={DEFAULT_SERVER_URL}
                   />
                   <button
                     className="btn-primary lg"
                     onClick={() => {
                       setServerBaseUrl(serverInput);
+                      setServerInput(getServerBaseUrl());
                       refreshSystem();
                       loadDiscover(discoverBatch, discoverHeroBatch);
                       showToast('已更新服务地址');
                     }}
                   >
                     保存并连接
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-soft"
+                    onClick={() => {
+                      resetServerBaseUrl();
+                      setServerInput(DEFAULT_SERVER_URL);
+                      refreshSystem();
+                      loadDiscover(discoverBatch, discoverHeroBatch);
+                      showToast('已恢复默认线上云端节点');
+                    }}
+                  >
+                    恢复默认线上节点
+                  </button>
+                  <button
+                    className="btn-soft"
+                    onClick={() => {
+                      const localUrl = 'http://127.0.0.1:3080';
+                      setServerBaseUrl(localUrl);
+                      setServerInput(localUrl);
+                      refreshSystem();
+                      loadDiscover(discoverBatch, discoverHeroBatch);
+                      showToast('已切换至本机开发节点 (127.0.0.1:3080)');
+                    }}
+                  >
+                    切到本机开发节点 (127.0.0.1:3080)
                   </button>
                 </div>
                 <div className="telemetry-box">

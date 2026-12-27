@@ -1997,7 +1997,7 @@ body,
 .auth-modal {
   position: relative;
   width: 100%;
-  max-width: 410px;
+  max-width: 436px;
   padding: 28px 26px 22px;
   border-radius: 16px;
   border: 1px solid var(--border-hi);
@@ -2006,6 +2006,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 18px;
+  overflow: hidden;
 }
 
 .modal-close {
@@ -2086,11 +2087,14 @@ body,
   display: flex;
   flex-direction: column;
   gap: 13px;
+  min-width: 0;
 }
 .auth-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
 }
 .auth-field {
   display: flex;
@@ -2099,8 +2103,12 @@ body,
   font-size: 12px;
   font-weight: 500;
   color: var(--text-2);
+  min-width: 0;
+  width: 100%;
 }
 .auth-input-wrap {
+  width: 100%;
+  min-width: 0;
   height: 40px;
   padding: 0 12px;
   border-radius: 9px;
@@ -2109,6 +2117,7 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .auth-input-wrap:focus-within {
@@ -2121,6 +2130,7 @@ body,
 }
 .auth-input-wrap input {
   flex: 1;
+  width: 100%;
   min-width: 0;
   background: transparent;
   border: none;

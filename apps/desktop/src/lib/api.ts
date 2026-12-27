@@ -315,7 +315,14 @@ export class ApiError extends Error {
   }
 }
 
-const SERVER_URL_KEY = 'musicfree.server.url';
+/** 默认云端线上服务地址（支持在构建期通过 VITE_DEFAULT_SERVER_URL 覆盖） */
+export const DEFAULT_SERVER_URL =
+  ((import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined) || 'http://47.108.146.92:3080')
+    .trim()
+    .replace(/\/+$/, '');
+
+/** 仅限管理员覆盖节点时写入的专用存储键，普通用户默认恒定指向云端线上地址 */
+const SERVER_OVERRIDE_KEY = 'musicfree.admin.server.override';
 const ACCESS_TOKEN_KEY = 'musicfree.auth.access_token';
 const REFRESH_TOKEN_KEY = 'musicfree.auth.refresh_token';
 
@@ -327,12 +334,20 @@ export function setOnAuthExpired(listener: (() => void) | null): void {
 }
 
 export function getServerBaseUrl(): string {
-  return localStorage.getItem(SERVER_URL_KEY) || 'http://127.0.0.1:3080';
+  return localStorage.getItem(SERVER_OVERRIDE_KEY) || DEFAULT_SERVER_URL;
 }
 
 export function setServerBaseUrl(url: string): void {
   const clean = url.trim().replace(/\/+$/, '');
-  localStorage.setItem(SERVER_URL_KEY, clean || 'http://127.0.0.1:3080');
+  if (!clean || clean === DEFAULT_SERVER_URL) {
+    localStorage.removeItem(SERVER_OVERRIDE_KEY);
+  } else {
+    localStorage.setItem(SERVER_OVERRIDE_KEY, clean);
+  }
+}
+
+export function resetServerBaseUrl(): void {
+  localStorage.removeItem(SERVER_OVERRIDE_KEY);
 }
 
 export function getAccessToken(): string | null {
