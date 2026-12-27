@@ -1,0 +1,120 @@
+# MusicFree 阿里云 Ubuntu 24.04 生产部署指南
+
+本指南面向 **2核 2G 轻量应用服务器（中国大陆地域，Ubuntu 24.04）**，采用企业级全容器化方案：**Rust 后端 + PostgreSQL 16 + Redis 7**。
+
+核心安全与工程特性：
+- **零服务器本地编译**：Rust 后端由 GitHub Actions 在云端自动编译并发布到 GHCR，2G 服务器只需秒级拉取镜像；
+- **零数据库公网暴露**：PostgreSQL (`5432`) 与 Redis (`6379`) 仅绑定服务器内部 `127.0.0.1`，公网完全扫描不到，本地 DBX 通过加密 SSH 隧道直连；
+- **防 OOM 与防爆盘**：自动配置 2GB Swap、Redis 128MB 内存封顶、容器内存限额与日志滚动清理。
+
+---
+
+## 第一步：阿里云控制台准备（2 分钟）
+
+1. **开机并设置 root 密码**
+   - 在轻量应用服务器控制台，确认服务器状态为「运行中」；
+   - 点击 **设置密码**，设置强密码并自己妥善保存。
+2. **放行防火墙端口 `3080`**
+   - 点进服务器详情页 -> 左侧 **防火墙** -> **添加规则**：
+     - 应用类型：`自定义`
+     - 协议：`TCP`
+     - 端口：`3080`
+     - 备注：`MusicFree API`
+   - **切记不要放行 `5432` 和 `6379`！** 保持数据库和 Redis 仅本机可见最安全。
+
+---
+
+## 第二步：确保 GitHub 镜像已构建且公开（仅首次）
+
+1. 打开你的 GitHub 仓库 `https://github.com/UOUoooA/MusicFree/actions`；
+2. 等待 **Publish Server Docker Image** 变绿（首次构建约 3~5 分钟）；
+3. 进入 GitHub 主页右侧 **Packages -> `musicfree-server` -> Package settings -> Change visibility -> Public**，确保服务器可以匿名直接拉取。
+
+---
+
+## 第三步：SSH 登录服务器并一键上线（3 分钟）
+
+在 Windows 终端（PowerShell）输入：
+
+```powershell
+ssh root@你的公网IP
+```
+
+首次连接提示 `Are you sure you want to continue connecting` 输入 `yes` 回车，然后输入刚设的 root 密码（输入时屏幕不显示星号，输完直接回车）。
+
+连上服务器后，依次复制粘贴运行下面 3 段命令：
+
+### 1. 拉取项目部署配置
+
+```bash
+apt-get update && apt-get install -y git
+git clone -b dev https://github.com/UOUoooA/MusicFree.git /opt/musicfree
+cd /opt/musicfree
+```
+> 若服务器连 GitHub 偶尔较慢，可用国内加速镜像克隆：`git clone -b dev https://gh-proxy.com/https://github.com/UOUoooA/MusicFree.git /opt/musicfree`
+
+### 2. 一键初始化 Docker、Swap 与随机强密码
+
+```bash
+bash /opt/musicfree/deploy/setup-ubuntu.sh
+```
+
+### 3. 拉取镜像并启动全套云端服务
+
+```bash
+cd /opt/musicfree
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+```
+
+> 若 `ghcr.nju.edu.cn` 偶尔拉取超时，可把 `deploy/.env` 中的 `MUSICFREE_IMAGE` 改为 `ghcr.io/uouoooa/musicfree-server:latest` 再执行一次上面的 `up -d`。
+
+### 4. 验收健康检查
+
+```bash
+curl -s http://127.0.0.1:3080/api/v1/health
+```
+
+看到返回中出现 `"db_driver":"postgres"` 且 `"cache_backend":"redis"`，说明 **Rust + PostgreSQL 16 + Redis 7 全套云端服务已正式上线！**
+
+---
+
+## 第四步：桌面端切到云端 & DBX 连云端 PostgreSQL
+
+### 1. 桌面端切换云端地址
+打开 MusicFree 桌面端 -> 右上角头像 -> **服务与节点设置** -> 填入：
+`http://你的公网IP:3080` -> 点击 **保存并连接**，立刻就能和云端数据库实时同步！
+
+### 2. 本地 DBX 通过 SSH 隧道安全查看云端数据库
+在服务器上查看自动生成的数据库密码：
+```bash
+grep POSTGRES_PASSWORD /opt/musicfree/deploy/.env
+```
+在 DBX 新建 PostgreSQL 连接：
+- **开启 SSH Tunnel（SSH 隧道）**：
+  - SSH Host：`你的公网IP`
+  - SSH Port：`22`
+  - SSH User：`root`
+  - SSH Password：你的服务器登录密码
+- **PostgreSQL 常规配置**：
+  - Host：`127.0.0.1`
+  - Port：`5432`
+  - Database：`musicfree`
+  - User：`musicfree`
+  - Password：上面查到的 `POSTGRES_PASSWORD`
+
+---
+
+## 日常一键更新与备份速查
+
+```bash
+# 代码发新版后，在服务器上 5 秒更新后端镜像：
+cd /opt/musicfree
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull server
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+
+# 查看实时运行日志：
+docker compose -f deploy/docker-compose.yml logs -f server
+
+# 随时导出 PostgreSQL 全量备份（方便一年后无痛迁机）：
+docker exec musicfree-postgres pg_dump -U musicfree musicfree > /opt/musicfree_backup_$(date +%F).sql
+```

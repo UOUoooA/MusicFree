@@ -31,6 +31,16 @@ pub struct CacheService {
     default_ttl: Duration,
 }
 
+/// 对 Redis 连接串脱敏（隐藏 `redis://:password@host` 中的密码，避免写入生产日志）
+fn redact_redis_url(url: &str) -> String {
+    if let Some((scheme_and_auth, host_part)) = url.split_once('@') {
+        if let Some((scheme, _)) = scheme_and_auth.split_once("://") {
+            return format!("{scheme}://***@{host_part}");
+        }
+    }
+    url.to_string()
+}
+
 impl CacheService {
     /// 初始化缓存服务：尝试连接 Redis，失败则记录警告并优雅降级
     pub async fn connect(redis_url: Option<&str>, ttl_secs: u64) -> Self {
@@ -41,18 +51,19 @@ impl CacheService {
 
         let mut redis_mgr = None;
         if let Some(url) = redis_url {
+            let safe_url = redact_redis_url(url);
             match redis::Client::open(url) {
                 Ok(client) => match ConnectionManager::new(client).await {
                     Ok(mgr) => {
-                        tracing::info!(url = url, "Redis 缓存与限流后端已连接");
+                        tracing::info!(url = %safe_url, "Redis 缓存与限流后端已连接");
                         redis_mgr = Some(mgr);
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "Redis 连接失败，自动降级为 Moka 内存缓存与本地限流");
+                        tracing::warn!(url = %safe_url, error = %e, "Redis 连接失败，自动降级为 Moka 内存缓存与本地限流");
                     }
                 },
                 Err(e) => {
-                    tracing::warn!(error = %e, "Redis URL 无效，自动降级为 Moka 内存缓存与本地限流");
+                    tracing::warn!(url = %safe_url, error = %e, "Redis URL 无效，自动降级为 Moka 内存缓存与本地限流");
                 }
             }
         } else {

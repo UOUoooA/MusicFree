@@ -1,0 +1,68 @@
+# =============================================================================
+# MusicFree 后端生产镜像自动构建与发布工作流（GitHub Container Registry）
+# 价值：
+#   - 2核2G 云服务器无需本地编译 Rust，由 GitHub 免费云端算力编译为 ~90MB 极简容器镜像；
+#   - 每次推送到 main 或 dev 分支（或手动点击 Run workflow）自动发布最新 linux/amd64 镜像；
+#   - 服务器端只需 `docker compose pull && docker compose up -d` 即可 5 秒零停机更新！
+# =============================================================================
+
+name: Publish Server Docker Image
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "apps/server/**"
+      - ".dockerignore"
+      - ".github/workflows/publish-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/musicfree-server
+
+jobs:
+  build-and-push:
+    name: 构建并推送 musicfree-server 生产镜像
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码仓库
+        uses: actions/checkout@v4
+
+      - name: 初始化 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GitHub Container Registry（使用内置 GITHUB_TOKEN）
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成规范化镜像标签（小写仓库名 + latest + 短 SHA）
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: 多阶段编译并推送生产镜像（开启 GitHub Actions 层缓存）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

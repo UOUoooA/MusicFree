@@ -1,57 +1,119 @@
+# =============================================================================
+# MusicFree 生产级 Docker Compose 编排（专为 2核2G 云服务器深度调优）
+# 服务栈：
+#   - postgres (PostgreSQL 16 Alpine)：仅监听 127.0.0.1:5432（防公网扫描，支持 DBX SSH 隧道直连）
+#   - redis    (Redis 7 Alpine)     ：仅监听 127.0.0.1:6379 + 强密码鉴权 + 128MB 内存封顶防 OOM
+#   - server   (Rust Axum 后端)     ：直接拉取 GitHub Actions 预构建镜像，服务器零编译负担
+# 使用方式：
+#   1. 复制 deploy/.env.example 为 deploy/.env 并填入强密码与 JWT_SECRET；
+#   2. 执行：docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+# =============================================================================
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: musicfree-postgres
     restart: unless-stopped
+    mem_limit: 384m
     environment:
-      POSTGRES_USER: musicfree
-      POSTGRES_PASSWORD: musicfree_secret_change_me
-      POSTGRES_DB: musicfree
+      POSTGRES_USER: ${POSTGRES_USER:-musicfree}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 文件中设置强密码 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-musicfree}
+      TZ: Asia/Shanghai
+    # 面向 2G 内存云主机的稳健参数：兼顾查询速度与低内存占用
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=60
+    # 仅绑定本机回环地址，公网无法直接扫描爆破；本地 DBX 请走 SSH 隧道连接
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U musicfree -d musicfree"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-musicfree} -d ${POSTGRES_DB:-musicfree}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   redis:
     image: redis:7-alpine
     container_name: musicfree-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 192m
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 文件中设置强密码 REDIS_PASSWORD}
+      TZ: Asia/Shanghai
+    # 强制密码认证 + AOF 持久化 + 128MB 内存上限 LRU 淘汰，彻底杜绝公网裸奔与 OOM
+    command:
+      - sh
+      - -c
+      - >
+        exec redis-server
+        --appendonly yes
+        --maxmemory 128mb
+        --maxmemory-policy allkeys-lru
+        --requirepass "$$REDIS_PASSWORD"
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   server:
-    build:
-      context: ..
-      dockerfile: apps/server/Dockerfile
+    image: ${MUSICFREE_IMAGE:-ghcr.io/uouoooa/musicfree-server:latest}
     container_name: musicfree-server
     restart: unless-stopped
+    mem_limit: 384m
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     environment:
+      TZ: Asia/Shanghai
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 3080
-      RUST_LOG: musicfree_server=info,musicfree_core=info,tower_http=info
-      DATABASE_URL: postgres://musicfree:musicfree_secret_change_me@postgres:5432/musicfree
-      REDIS_URL: redis://redis:6379
-      SEARCH_CACHE_TTL_SECS: 300
+      RUST_LOG: ${RUST_LOG:-musicfree_server=info,musicfree_core=info,tower_http=info}
+      DATABASE_URL: postgres://${POSTGRES_USER:-musicfree}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-musicfree}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 文件中设置至少 32 位随机 JWT_SECRET}
+      JWT_ACCESS_TTL_SECS: ${JWT_ACCESS_TTL_SECS:-1800}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-14}
+      SEARCH_CACHE_TTL_SECS: ${SEARCH_CACHE_TTL_SECS:-300}
+      RATE_LIMIT_SEARCH_PER_MIN: ${RATE_LIMIT_SEARCH_PER_MIN:-45}
+      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-15}
+      RATE_LIMIT_AI_PER_DAY: ${RATE_LIMIT_AI_PER_DAY:-60}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     ports:
-      - "3080:3080"
+      - "${SERVER_BIND_PORT:-3080}:3080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pg_data:
