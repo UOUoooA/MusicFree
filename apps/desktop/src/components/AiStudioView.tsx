@@ -136,7 +136,7 @@ export function AiStudioView({
 
   const [streaming, setStreaming] = useState(false);
   const [streamingMsgId, setStreamingMsgId] = useState<number | null>(null);
-  const [fetchingTracksMsgId, setFetchingTracksMsgId] = useState<number | null>(null);
+  const [agentStatus, setAgentStatus] = useState<{ msgId: number; phase: string; label: string } | null>(null);
   const [savingPlaylistMsgId, setSavingPlaylistMsgId] = useState<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -201,7 +201,7 @@ export function AiStudioView({
     if (streaming) abortRef.current?.abort();
     setStreaming(false);
     setStreamingMsgId(null);
-    setFetchingTracksMsgId(null);
+    setAgentStatus(null);
     setActiveConvId(null);
     setMessages([]);
   };
@@ -291,7 +291,7 @@ export function AiStudioView({
     setMessages((prev) => [...prev, userMsg, assistantStub]);
     setStreaming(true);
     setStreamingMsgId(tempAssistantId);
-    setFetchingTracksMsgId(null);
+    setAgentStatus(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -321,17 +321,24 @@ export function AiStudioView({
             }
           },
           onDelta: (chunk) => {
+            setAgentStatus((cur) => (cur && cur.phase !== 'fetching_tracks' ? null : cur));
             setMessages((prev) =>
               prev.map((m) => (m.id === tempAssistantId ? { ...m, content: m.content + chunk } : m)),
             );
           },
           onStatus: (st) => {
-            if (st.phase === 'fetching_tracks') {
-              setFetchingTracksMsgId(tempAssistantId);
-            }
+            const fallbackLabel =
+              st.phase === 'fetching_tracks'
+                ? '正在为你匹配可播放的高清曲目…'
+                : '正在检索真实曲库…';
+            setAgentStatus({
+              msgId: tempAssistantId,
+              phase: st.phase,
+              label: st.label || fallbackLabel,
+            });
           },
           onTracks: (payload) => {
-            setFetchingTracksMsgId(null);
+            setAgentStatus(null);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === tempAssistantId
@@ -376,7 +383,7 @@ export function AiStudioView({
     } finally {
       setStreaming(false);
       setStreamingMsgId(null);
-      setFetchingTracksMsgId(null);
+      setAgentStatus(null);
       abortRef.current = null;
     }
   };
@@ -492,7 +499,7 @@ export function AiStudioView({
                 </div>
                 <h1 className="ai-welcome-title">今天想听点什么？</h1>
                 <p className="ai-welcome-sub">
-                  聊心情、聊流派、聊专辑幕后，或让我直接为你挑好一组能立刻播放的无损歌单。
+                  聊心情、甩一句歌词找原曲、查歌手专辑，或让我直接为你挑好一组能立刻播放的无损歌单。
                 </p>
               </div>
 
@@ -520,7 +527,8 @@ export function AiStudioView({
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const isThisStreaming = streaming && streamingMsgId === msg.id;
-                const isFetchingTracks = fetchingTracksMsgId === msg.id;
+                const activeStatus = agentStatus && agentStatus.msgId === msg.id ? agentStatus : null;
+                const isFetchingTracks = activeStatus?.phase === 'fetching_tracks';
                 return (
                   <div key={msg.id} className={`ai-msg-row ${isUser ? 'user' : 'assistant'}`}>
                     <div className={`ai-avatar ${isUser ? 'user' : 'bot'}`}>
@@ -528,23 +536,31 @@ export function AiStudioView({
                     </div>
 
                     <div className="ai-msg-body">
-                      <div className={`ai-bubble ${isUser ? 'user' : 'assistant'}`}>
-                        {isUser ? (
-                          msg.content
-                        ) : msg.content ? (
-                          <AiMarkdown content={msg.content} streaming={isThisStreaming && !isFetchingTracks} />
-                        ) : isThisStreaming ? (
-                          <span className="ai-thinking">
-                            正在思考
-                            <span className="ai-cursor" />
-                          </span>
-                        ) : null}
-                      </div>
+                      {/* 若 Agent 正在执行工具检索且尚未输出正文，直接呈现优雅的实时行动状态 */}
+                      {!isUser && activeStatus && !msg.content ? (
+                        <div className="ai-agent-status-pill">
+                          <Loader2 size={13} className="spin" />
+                          <span>{activeStatus.label}</span>
+                        </div>
+                      ) : (
+                        <div className={`ai-bubble ${isUser ? 'user' : 'assistant'}`}>
+                          {isUser ? (
+                            msg.content
+                          ) : msg.content ? (
+                            <AiMarkdown content={msg.content} streaming={isThisStreaming && !isFetchingTracks} />
+                          ) : isThisStreaming ? (
+                            <span className="ai-thinking">
+                              正在思考
+                              <span className="ai-cursor" />
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
 
-                      {!isUser && isFetchingTracks && (
+                      {!isUser && activeStatus && msg.content && (
                         <div className="ai-fetching-tracks">
                           <Loader2 size={13} className="spin" />
-                          <span>正在为你匹配可播放的高清曲目...</span>
+                          <span>{activeStatus.label}</span>
                         </div>
                       )}
 
@@ -669,7 +685,7 @@ export function AiStudioView({
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               hasAnyModelReady
-                ? '聊聊你此刻想听的音乐，或接着追问：再躁一点 / 换几首欧美说唱...'
+                ? '聊聊想听的音乐、直接粘贴一句歌词找原曲，或接着追问...'
                 : '请先点击左侧或上方「前往配置 API」接入你的大模型...'
             }
             disabled={streaming}

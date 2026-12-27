@@ -2882,6 +2882,21 @@ body,
   color: var(--text-2);
 }
 
+/* Agent 实时工具调用行动胶囊（克制纯净的深碳灰描边态） */
+.ai-agent-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 /* 对话内嵌的高清推荐曲目卡片组 */
 .ai-track-pack {
   padding: 16px;

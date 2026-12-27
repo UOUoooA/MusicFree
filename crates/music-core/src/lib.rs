@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use musicfree_types::{
-    AlbumDetail, ArtistCard, ArtistDetail, AudioQuality, LyricPayload, MusicSource, SearchResult,
-    SourceInfo, SourceSearchStat, Track,
+    AlbumDetail, ArtistCard, ArtistDetail, AudioQuality, LyricPayload, LyricSearchHit, MusicSource,
+    SearchResult, SourceInfo, SourceSearchStat, Track,
 };
 use reqwest::Client;
 
@@ -210,6 +210,17 @@ impl MusicEngine {
     pub async fn fetch_album_detail(&self, album_id: &str) -> Result<AlbumDetail, CoreError> {
         NeteaseProvider::new(self.client.clone())
             .fetch_album_detail(album_id)
+            .await
+    }
+
+    /// 按歌词片段全文检索原曲（供 AI 音乐 Agent 精准听词识曲）
+    pub async fn search_by_lyrics(
+        &self,
+        lyric_query: &str,
+        limit: usize,
+    ) -> Result<Vec<LyricSearchHit>, CoreError> {
+        NeteaseProvider::new(self.client.clone())
+            .search_by_lyrics(lyric_query, limit)
             .await
     }
 }

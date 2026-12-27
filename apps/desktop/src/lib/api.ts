@@ -296,7 +296,7 @@ export interface AiTestResult {
 export interface AiStreamCallbacks {
   onMeta?: (meta: { conversation_id: string | null; title: string; model?: string; personalized: boolean }) => void;
   onDelta?: (text: string) => void;
-  onStatus?: (status: { phase: string }) => void;
+  onStatus?: (status: { phase: string; tool?: string; label?: string }) => void;
   onTracks?: (payload: { keywords: string[]; tracks: Track[] }) => void;
   onError?: (err: { message: string }) => void;
   onDone?: (payload: { conversation_id: string | null; message_id: number | null; model: string }) => void;

@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::repositories::ai_repo::{self, StoredAssistantPayload};
 use crate::repositories::{history_repo, playlist_repo};
-use crate::services::playlist_service;
+use crate::services::{artist_service, playlist_service};
 use crate::state::AppState;
 
 /// 前端按请求透传的用户自有大模型配置（仅内存瞬时使用，严禁持久化或打印日志）
@@ -313,15 +313,23 @@ pub fn build_llm_messages(
     };
 
     let system_prompt = format!(
-        "你是 MusicFree 的专属 AI 音乐顾问，精通华语、粤语、欧美、日韩流行、说唱（Hip-Hop/Rap）、R&B、爵士、摇滚、电子、民谣与电影原声等全部流派。\n\
-请像一位有品味的懂音乐的朋友一样，用自然流畅、真诚具体的中文与用户对话（不要套话，也不要提任何技术实现细节；排版尽量清爽克制，用简短分段或列表介绍每首歌，不要堆砌多余符号）。{taste_section}\n\n\
-【内置曲库联动协议（每轮必守，极其重要）】\n\
-无论是第 1 轮对话还是后续多轮追问，只要你本轮回复中推荐或提到了具体歌曲或歌手，就**必须**在回复正文的**最后单独起一行**附带检索指令，否则客户端无法为用户展示可播放的歌曲卡片！格式严格如下：\n\
+        "你是 MusicFree 的专属 AI 音乐顾问兼曲库检索 Agent，精通华语、粤语、欧美、日韩流行、说唱（Hip-Hop/Rap）、R&B、爵士、摇滚、电子、民谣与电影原声等全部流派。\n\
+请像一位极有品味、反应机敏、懂音乐的朋友一样，用自然真诚的中文与用户交流（不要客套话、不要提技术实现细节，排版清爽克制）。{taste_section}\n\n\
+【工具调用与反幻觉铁律（最高优先级）】\n\
+你拥有实时连接真实曲库与用户个人乐库的 4 个工具：\n\
+- `search_by_lyrics`：按歌词原文全文检索原曲；\n\
+- `search_tracks`：实时搜歌核验歌名与歌手；\n\
+- `get_artist_profile`：查询歌手真实简介、热门单曲与发行专辑；\n\
+- `get_user_library`：查阅用户真实的收藏歌单与近 30 天听歌记录。\n\
+执行准则：\n\
+1. **见词必查，绝不硬猜**：只要用户发来一句像歌词的句子（哪怕没直说是歌词，例如一段押韵、说唱 punchline、或抒情句），或追问「这句词是谁的歌 / 哪首歌 / 找一首歌」，**必须先调用 `search_by_lyrics`** 去真曲库核查（若上一轮发了疑似歌词、本轮追问是谁唱的，请把上一轮那句原词传给 `search_by_lyrics`）！\n\
+2. **先查再推，杜绝胡编**：向用户推荐具体歌曲或介绍歌手专辑时，如不确定曲目是否存在，请先调用 `search_tracks` 或 `get_artist_profile` 确认真实歌名与原唱，严禁凭记忆编造不存在的歌名；\n\
+3. **严守交互边界**：当前是纯文字对话界面，**严禁要求用户「发一段音频 / 哼唱录音 / 发截图 / 上传文件」**，不要提及任何不存在的功能；\n\
+4. 如果工具查无结果，诚实简短说明即可，可询问用户是否记得其他相邻歌词或大致风格，绝不胡乱编造。\n\n\
+【内置曲库卡片联动协议】\n\
+无论是第 1 轮还是多轮追问，只要你本轮回复中定位到了原曲或向用户推荐了具体歌曲，请在回复正文的**最后单独起一行**附带检索指令，客户端会自动弹出高清无损播放卡片：\n\
 [[SEARCH: 歌手 歌名1 | 歌手 歌名2 | 歌手 歌名3 | 歌手 歌名4]]\n\
-规则：\n\
-1. 尽量给出具体准确的「歌手 歌名」（3~4 项，用竖线 | 分隔），客户端会自动为你匹配正版高清封面与无损直链；\n\
-2. 仅当用户纯闲聊音乐知识且你完全没有推荐任何歌曲时，才不输出该标记；\n\
-3. 严禁在正文中提及或解释 [[SEARCH:...]] 这个标记本身。"
+（如果本轮只是纯音乐知识闲聊且未涉及任何具体歌曲，可不附带；严禁在正文中解释或提及该标记本身。）"
     );
 
     let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
@@ -829,6 +837,509 @@ pub async fn fetch_recommended_tracks(state: &AppState, keywords: &[String]) -> 
                         picked.push(t.clone());
                     }
                 }
+            }
+        }
+    }
+
+    picked
+}
+
+// =============================================================================
+// Phase 3.5：真实 Tool-Calling 音乐 Agent 工具声明、执行器与无工具降级兜底
+// =============================================================================
+
+/// 构造标准 OpenAI Function Calling 工具定义列表（供支持 tools 协议的大模型自主调用）
+pub fn build_agent_tools() -> Value {
+    json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "search_by_lyrics",
+                "description": "按歌词片段在真实音乐曲库中全文检索对应歌曲与原唱。只要用户发来疑似歌词的句子，或询问某句歌词出自哪首歌/谁唱的，必须第一时间调用此工具查证！",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "lyric": {
+                            "type": "string",
+                            "description": "待检索的歌词原文片段（去掉多余标点效果更佳，如：我是神枪手百分之百爆头率）"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "最多返回命中数（1~8，默认 5）"
+                        }
+                    },
+                    "required": ["lyric"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_tracks",
+                "description": "按歌名、歌手或流派关键词实时搜索真实曲库，确认歌曲是否真实存在以及准确的原唱和专辑，防止编造不存在的歌名。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "歌曲名、歌手名或「歌手 歌名」组合"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "最多返回曲目数（1~8，默认 6）"
+                        }
+                    },
+                    "required": ["query"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_artist_profile",
+                "description": "查询指定歌手的真实档案（官方简介、热门代表单曲与真实发行专辑列表）。当用户询问某歌手代表作、最新专辑或背景时调用。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "artist_name": {
+                            "type": "string",
+                            "description": "歌手中文名或英文名（如：陶喆、Taylor Swift、迪诺哥）"
+                        }
+                    },
+                    "required": ["artist_name"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_user_library",
+                "description": "读取当前登录用户的真实音乐库（近 30 天常听歌曲与歌手、红心我喜欢与自建歌单曲目）。当用户要求分析他的听歌品味或从他的收藏里挑歌时调用。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {}
+                }
+            }
+        }
+    ])
+}
+
+/// 生成面向用户的优雅行动轨迹文案，通过 SSE `status` 实时展示 Agent 当前正在做什么
+pub fn format_tool_status_label(tool_name: &str, args_json: &str) -> String {
+    let args = serde_json::from_str::<Value>(args_json).unwrap_or(Value::Null);
+    match tool_name {
+        "search_by_lyrics" => {
+            let lyric = args
+                .get("lyric")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if lyric.is_empty() {
+                "正在按歌词检索曲库…".to_string()
+            } else {
+                let short: String = lyric.chars().take(18).collect();
+                format!("正在按歌词检索「{short}」…")
+            }
+        }
+        "search_tracks" => {
+            let q = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if q.is_empty() {
+                "正在曲库检索歌曲…".to_string()
+            } else {
+                let short: String = q.chars().take(18).collect();
+                format!("正在曲库核实「{short}」…")
+            }
+        }
+        "get_artist_profile" => {
+            let name = args
+                .get("artist_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() {
+                "正在查阅歌手档案…".to_string()
+            } else {
+                format!("正在查阅歌手「{name}」档案…")
+            }
+        }
+        "get_user_library" => "正在翻阅你的云端音乐库…".to_string(),
+        _ => "正在查询音乐数据…".to_string(),
+    }
+}
+
+/// 工具执行结果：既包含回传给大模型的精简 JSON 观察结果，也保留真实可播 `Track` 实体供前端直接出卡
+pub struct AgentToolOutcome {
+    pub observation_json: String,
+    pub discovered_tracks: Vec<Track>,
+    pub from_lyric_search: bool,
+}
+
+/// 执行单个由大模型发起的音乐 Agent 工具调用
+pub async fn execute_agent_tool(
+    state: &AppState,
+    user_id: Option<&str>,
+    tool_name: &str,
+    args_json: &str,
+) -> AgentToolOutcome {
+    let args = serde_json::from_str::<Value>(args_json).unwrap_or(Value::Null);
+
+    match tool_name {
+        "search_by_lyrics" => {
+            let lyric = args
+                .get("lyric")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n.clamp(1, 8) as usize)
+                .unwrap_or(5);
+            if lyric.is_empty() {
+                return AgentToolOutcome {
+                    observation_json: json!({ "hits": [], "error": "缺少 lyric 参数" }).to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: true,
+                };
+            }
+            match state.engine.search_by_lyrics(lyric, limit).await {
+                Ok(hits) if !hits.is_empty() => {
+                    let tracks: Vec<Track> = hits.iter().map(|h| h.track.clone()).collect();
+                    let summary: Vec<Value> = hits
+                        .iter()
+                        .map(|h| {
+                            json!({
+                                "title": h.track.title,
+                                "artists": h.track.artists,
+                                "album": h.track.album,
+                                "quality": h.track.quality_label,
+                                "matched_lyrics": h.matched_lyrics,
+                            })
+                        })
+                        .collect();
+                    AgentToolOutcome {
+                        observation_json: json!({
+                            "lyric_query": lyric,
+                            "total_hits": summary.len(),
+                            "hits": summary,
+                        })
+                        .to_string(),
+                        discovered_tracks: tracks,
+                        from_lyric_search: true,
+                    }
+                }
+                Ok(_) => AgentToolOutcome {
+                    observation_json: json!({
+                        "lyric_query": lyric,
+                        "total_hits": 0,
+                        "hits": [],
+                        "note": "未检索到完全匹配的歌词，可以尝试缩短为更核心的 4~8 个字重搜，或如实告诉用户暂未查到"
+                    })
+                    .to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: true,
+                },
+                Err(e) => AgentToolOutcome {
+                    observation_json: json!({
+                        "lyric_query": lyric,
+                        "error": format!("歌词搜索接口暂时不可用：{e}")
+                    })
+                    .to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: true,
+                },
+            }
+        }
+        "search_tracks" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n.clamp(1, 8) as usize)
+                .unwrap_or(6);
+            if query.is_empty() {
+                return AgentToolOutcome {
+                    observation_json: json!({ "tracks": [], "error": "缺少 query 参数" })
+                        .to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: false,
+                };
+            }
+            let preferred = [MusicSource::Netease, MusicSource::Qq];
+            let mut list = state.engine.search(query, &preferred, limit).await.tracks;
+            list.sort_by(|a, b| {
+                score_ai_track_match(b, query).cmp(&score_ai_track_match(a, query))
+            });
+
+            let mut deduped = Vec::new();
+            let mut seen_titles = HashSet::new();
+            for t in list {
+                if seen_titles.insert(normalize_track_title(&t.title)) {
+                    deduped.push(t);
+                    if deduped.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            let summary: Vec<Value> = deduped
+                .iter()
+                .map(|t| {
+                    json!({
+                        "title": t.title,
+                        "artists": t.artists,
+                        "album": t.album,
+                        "quality": t.quality_label,
+                    })
+                })
+                .collect();
+            AgentToolOutcome {
+                observation_json: json!({
+                    "query": query,
+                    "count": summary.len(),
+                    "tracks": summary,
+                })
+                .to_string(),
+                discovered_tracks: deduped,
+                from_lyric_search: false,
+            }
+        }
+        "get_artist_profile" => {
+            let artist_name = args
+                .get("artist_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if artist_name.is_empty() {
+                return AgentToolOutcome {
+                    observation_json: json!({ "error": "缺少 artist_name 参数" }).to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: false,
+                };
+            }
+            match artist_service::get_artist_by_name(state, artist_name).await {
+                Ok((detail, _)) => {
+                    let brief: String = detail.brief_desc.chars().take(280).collect();
+                    let hot_titles: Vec<String> = detail
+                        .hot_tracks
+                        .iter()
+                        .take(12)
+                        .map(|t| format!("《{}》（专辑：{}）", t.title, t.album))
+                        .collect();
+                    let albums: Vec<Value> = detail
+                        .albums
+                        .iter()
+                        .take(10)
+                        .map(|al| {
+                            json!({
+                                "name": al.name,
+                                "publish_date": al.publish_date,
+                                "track_count": al.track_count,
+                            })
+                        })
+                        .collect();
+                    let sample_tracks: Vec<Track> = detail.hot_tracks.into_iter().take(6).collect();
+                    AgentToolOutcome {
+                        observation_json: json!({
+                            "name": detail.name,
+                            "alias": detail.alias,
+                            "music_count": detail.music_count,
+                            "album_count": detail.album_count,
+                            "brief": brief,
+                            "hot_tracks": hot_titles,
+                            "recent_albums": albums,
+                        })
+                        .to_string(),
+                        discovered_tracks: sample_tracks,
+                        from_lyric_search: false,
+                    }
+                }
+                Err(e) => AgentToolOutcome {
+                    observation_json: json!({
+                        "artist_name": artist_name,
+                        "error": format!("未查到该歌手档案：{e}")
+                    })
+                    .to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: false,
+                },
+            }
+        }
+        "get_user_library" => {
+            let Some(uid) = user_id else {
+                return AgentToolOutcome {
+                    observation_json: json!({
+                        "logged_in": false,
+                        "note": "当前用户尚未登录，无法读取云端歌单与播放历史"
+                    })
+                    .to_string(),
+                    discovered_tracks: Vec::new(),
+                    from_lyric_search: false,
+                };
+            };
+            let (stats_res, lib_res) = tokio::join!(
+                history_repo::get_listening_stats(&state.db, uid, 30),
+                playlist_repo::list_user_library_tracks(&state.db, uid, 25),
+            );
+            let stats_val = match stats_res {
+                Ok(st) => json!({
+                    "total_plays_30d": st.total_plays,
+                    "unique_tracks_30d": st.unique_tracks,
+                    "top_artists": st.top_artists.iter().map(|a| json!({ "artist": a.artist, "plays": a.play_count })).collect::<Vec<_>>(),
+                    "top_tracks": st.top_tracks.iter().map(|t| json!({ "title": t.title, "artists": t.artists, "plays": t.play_count })).collect::<Vec<_>>(),
+                }),
+                Err(_) => json!({}),
+            };
+            let library_val: Vec<Value> = lib_res
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(_, title, artists, is_fav)| {
+                    json!({
+                        "title": title,
+                        "artists": artists,
+                        "in_favorites": is_fav,
+                    })
+                })
+                .collect();
+            AgentToolOutcome {
+                observation_json: json!({
+                    "logged_in": true,
+                    "listening_stats": stats_val,
+                    "library_tracks": library_val,
+                })
+                .to_string(),
+                discovered_tracks: Vec::new(),
+                from_lyric_search: false,
+            }
+        }
+        unknown => AgentToolOutcome {
+            observation_json: json!({ "error": format!("未知工具：{unknown}") }).to_string(),
+            discovered_tracks: Vec::new(),
+            from_lyric_search: false,
+        },
+    }
+}
+
+/// 当个别第三方中转站不支持 OpenAI 原生 `tools` 参数时，自动识别歌词找歌意图并做 RAG 预检索兜底
+pub async fn maybe_prefetch_lyric_rag(
+    state: &AppState,
+    prompt: &str,
+    history: &[AiChatMessage],
+) -> (Option<String>, Vec<Track>) {
+    let asks_about_lyric = [
+        "歌词",
+        "哪首歌",
+        "什么歌",
+        "谁唱",
+        "谁的歌",
+        "原曲",
+        "歌名",
+        "出自哪",
+    ]
+    .iter()
+    .any(|k| prompt.contains(k));
+
+    if !asks_about_lyric {
+        return (None, Vec::new());
+    }
+
+    // 若本轮是短追问（例如「这歌词是谁的歌曲」），回溯最近一条用户发过的原文作为歌词检索词
+    let candidate_lyric = if prompt.chars().count() <= 16 {
+        history
+            .iter()
+            .rev()
+            .find(|m| m.role == "user" && m.content.trim().chars().count() >= 4)
+            .map(|m| m.content.trim().to_string())
+            .unwrap_or_else(|| prompt.to_string())
+    } else {
+        prompt.to_string()
+    };
+
+    let Ok(hits) = state.engine.search_by_lyrics(&candidate_lyric, 4).await else {
+        return (None, Vec::new());
+    };
+    if hits.is_empty() {
+        return (None, Vec::new());
+    }
+
+    let tracks: Vec<Track> = hits.iter().map(|h| h.track.clone()).collect();
+    let lines: Vec<String> = hits
+        .iter()
+        .map(|h| {
+            format!(
+                "- 《{}》— {}（专辑：{}）| 命中原词：{}",
+                h.track.title,
+                h.track.artists,
+                h.track.album,
+                h.matched_lyrics.join(" / ")
+            )
+        })
+        .collect();
+    let rag_note = format!(
+        "【系统实时曲库歌词检索结果（请以此真实数据为准作答）】\n检索词：「{candidate_lyric}」\n{}",
+        lines.join("\n")
+    );
+    (Some(rag_note), tracks)
+}
+
+/// 将本轮工具已实查到的真曲目与 `[[SEARCH:...]]` 关键词融合去重，确保回答提到的歌曲精准弹出高清卡片
+pub async fn resolve_final_tracks(
+    state: &AppState,
+    keywords: &[String],
+    tool_tracks: &[Track],
+    used_lyric_search: bool,
+    reply_text: &str,
+) -> Vec<Track> {
+    let mut picked: Vec<Track> = Vec::with_capacity(6);
+    let mut seen_ids = HashSet::new();
+    let mut seen_norm_titles = HashSet::new();
+
+    let reply_low = reply_text.to_lowercase();
+
+    // 1. 优先保留「工具已经实查回来，且模型在回复正文里明确点名」的正版原曲（零延迟、零误差！）
+    for t in tool_tracks {
+        let norm_t = normalize_track_title(&t.title);
+        let title_low = t.title.to_lowercase();
+        let mentioned = (!title_low.is_empty() && reply_low.contains(&title_low))
+            || keywords.iter().any(|kw| {
+                let nk = normalize_track_title(kw);
+                !norm_t.is_empty() && nk.contains(&norm_t)
+            });
+        if mentioned && seen_ids.insert(t.id.clone()) && seen_norm_titles.insert(norm_t) {
+            picked.push(t.clone());
+            if picked.len() >= 6 {
+                return picked;
+            }
+        }
+    }
+
+    // 2. 若仍有未在工具结果中命中的关键词，继续并发从核心引擎召回补齐
+    if !keywords.is_empty() && picked.len() < 6 {
+        let fetched = fetch_recommended_tracks(state, keywords).await;
+        for t in fetched {
+            let norm_t = normalize_track_title(&t.title);
+            if seen_ids.insert(t.id.clone()) && seen_norm_titles.insert(norm_t) {
+                picked.push(t);
+                if picked.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. 若本轮明确走了歌词查歌但回复里未完整照抄歌名，兜底附上最匹配的前 2 首歌词原曲
+    if picked.is_empty() && used_lyric_search {
+        for t in tool_tracks.iter().take(2) {
+            let norm_t = normalize_track_title(&t.title);
+            if seen_ids.insert(t.id.clone()) && seen_norm_titles.insert(norm_t) {
+                picked.push(t.clone());
             }
         }
     }

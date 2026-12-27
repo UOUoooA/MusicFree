@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use musicfree_types::{
-    AlbumDetail, AlbumSummary, ArtistCard, ArtistDetail, AudioQuality, MusicSource, Track,
+    AlbumDetail, AlbumSummary, ArtistCard, ArtistDetail, AudioQuality, LyricSearchHit, MusicSource,
+    Track,
 };
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -424,6 +425,63 @@ impl NeteaseProvider {
             description,
             tracks,
         })
+    }
+
+    /// 按歌词片段全文检索原曲（网易云 `type=1006` 歌词索引接口，返回曲目及命中的歌词片段）
+    pub async fn search_by_lyrics(
+        &self,
+        lyric_query: &str,
+        limit: usize,
+    ) -> Result<Vec<LyricSearchHit>, CoreError> {
+        let kw = lyric_query.trim();
+        if kw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let body = format!(
+            "s={}&type=1006&limit={}&offset=0",
+            urlencoding::encode(kw),
+            limit.clamp(1, 10)
+        );
+        let resp: Value = self
+            .client
+            .post("https://music.163.com/api/cloudsearch/pc")
+            .header("Referer", "https://music.163.com/")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await?
+            .json()
+            .await?;
+
+        let Some(songs) = resp.pointer("/result/songs").and_then(|v| v.as_array()) else {
+            return Ok(Vec::new());
+        };
+
+        let mut hits = Vec::with_capacity(songs.len());
+        for s in songs {
+            let Some(track) = Self::parse_song_node(s, None, None) else {
+                continue;
+            };
+            // 清理网易云高亮标签 <b>...</b>，保留前 4 条最贴合的原词片段供大模型核验
+            let matched_lyrics: Vec<String> = s
+                .get("lyrics")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(|line| clean_text(&line.replace("<b>", "").replace("</b>", "")))
+                        .filter(|line| !line.is_empty())
+                        .take(4)
+                        .collect()
+                })
+                .unwrap_or_default();
+            hits.push(LyricSearchHit {
+                track,
+                matched_lyrics,
+            });
+        }
+
+        Ok(hits)
     }
 
     async fn try_url(&self, raw_url: &str) -> Option<(String, AudioQuality, String)> {

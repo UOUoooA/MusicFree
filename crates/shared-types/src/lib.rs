@@ -152,6 +152,13 @@ pub struct LyricPayload {
     pub tlyric: Option<String>,
 }
 
+/// 歌词全文检索命中条目（供 AI Agent 通过一句歌词精准定位原曲）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricSearchHit {
+    pub track: Track,
+    pub matched_lyrics: Vec<String>,
+}
+
 /// 收藏/歌单曲目视图记录（用于接口输出与前端兼容）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FavoriteRecord {
