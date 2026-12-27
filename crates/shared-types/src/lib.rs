@@ -446,3 +446,32 @@ pub struct HealthStatus {
     pub cache_backend: String,
     pub uptime_secs: u64,
 }
+
+/// 桌面客户端版本发布元信息（用于自动检查更新与管理员端内发版）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppReleaseInfo {
+    /// 语义化版本号（例如 "1.1.0"）
+    pub version: String,
+    /// 面向用户的更新说明（支持多行）
+    pub notes: String,
+    /// 安装包文件名（例如 "MusicFree_1.1.0_x64-setup.exe"）
+    pub filename: String,
+    /// 安装包字节大小
+    pub size_bytes: u64,
+    /// SHA-256 十六进制完整性校验摘要
+    pub sha256: String,
+    /// 是否强制更新（为 true 时弹窗隐藏跳过按钮）
+    pub force_update: bool,
+    /// 发布时间（UTC）
+    pub published_at: DateTime<Utc>,
+    /// 相对下载路径（前端拼接当前服务地址直连云端高速下载）
+    pub download_path: String,
+}
+
+/// 客户端检查更新接口返回载荷
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppVersionPayload {
+    pub has_release: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<AppReleaseInfo>,
+}

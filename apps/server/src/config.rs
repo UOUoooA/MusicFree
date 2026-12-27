@@ -39,6 +39,8 @@ pub struct AppConfig {
     pub llm_api_key: Option<String>,
     /// 预留 AI 后端配置：模型名称（如 deepseek-chat / gpt-4o-mini）
     pub llm_model: Option<String>,
+    /// 桌面安装包分发存储目录（本地默认 data/releases，Docker 挂载 /app/releases）
+    pub releases_dir: String,
 }
 
 impl AppConfig {
@@ -97,6 +99,12 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
         };
 
+        let releases_dir = env::var("RELEASES_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "data/releases".to_string());
+
         Self {
             host,
             port,
@@ -112,6 +120,7 @@ impl AppConfig {
             llm_base_url: opt_env("LLM_BASE_URL"),
             llm_api_key: opt_env("LLM_API_KEY"),
             llm_model: opt_env("LLM_MODEL"),
+            releases_dir,
         }
     }
 }

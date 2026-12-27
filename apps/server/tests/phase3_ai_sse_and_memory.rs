@@ -109,6 +109,7 @@ async fn setup_test_app() -> Router {
         llm_base_url: None,
         llm_api_key: None,
         llm_model: None,
+        releases_dir: "data/releases-test".to_string(),
     };
 
     let db = must_ok(

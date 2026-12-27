@@ -3494,3 +3494,215 @@ body,
   line-height: 1.85;
   color: var(--text-2);
 }
+
+/* ================= 15. 客户端检查更新弹窗与管理员发版中心 ================= */
+.avatar-ring {
+  position: relative;
+}
+
+.update-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rose);
+  border: 1.5px solid var(--bg);
+}
+
+.ap-ver-tag {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.update-modal {
+  position: relative;
+  width: 100%;
+  max-width: 456px;
+  padding: 26px 26px 22px;
+  border-radius: 16px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.82);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.update-ver-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.update-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hi);
+  background: rgba(255, 255, 255, 0.05);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.update-ver-pill b {
+  color: var(--text);
+}
+
+.update-size-hint {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.update-force-pill {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--rose-soft);
+  border: 1px solid rgba(244, 63, 94, 0.36);
+  color: #fda4af;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.update-notes-box {
+  padding: 14px 16px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.update-notes-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.update-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.update-notes-list p {
+  margin: 0;
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.update-progress-rail {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  transition: width 0.12s ease;
+}
+
+.update-security-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.admin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.release-file-picker {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-hi);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text-2);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.release-file-picker:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--text);
+}
+.release-file-picker span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.release-notes-input {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease;
+}
+.release-notes-input:focus {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.release-force-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.release-force-check input {
+  accent-color: var(--ink-primary);
+}

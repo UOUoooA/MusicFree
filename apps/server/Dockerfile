@@ -29,7 +29,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 musicfree \
-    && useradd --uid 10001 --gid 10001 --shell /usr/sbin/nologin --create-home musicfree
+    && useradd --uid 10001 --gid 10001 --shell /usr/sbin/nologin --create-home musicfree \
+    && mkdir -p /app/releases \
+    && chown -R musicfree:musicfree /app/releases
 
 COPY --from=builder /app/target/release/musicfree-server /usr/local/bin/musicfree-server
 

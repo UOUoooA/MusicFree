@@ -107,6 +107,9 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      RELEASES_DIR: /app/releases
+    volumes:
+      - releases_data:/app/releases
     ports:
       - "${SERVER_BIND_PORT:-3080}:3080"
     logging:
@@ -118,3 +121,4 @@ services:
 volumes:
   pg_data:
   redis_data:
+  releases_data:

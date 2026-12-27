@@ -19,6 +19,7 @@ import {
   Clock3,
   Compass,
   Disc3,
+  Download,
   Heart,
   ListMusic,
   ListOrdered,
@@ -30,6 +31,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Repeat,
   Repeat1,
   Search,
@@ -40,6 +42,7 @@ import {
   SkipForward,
   Sparkles,
   Trash2,
+  Upload,
   User,
   Volume2,
   X,
@@ -51,6 +54,7 @@ import { AuthModal } from './components/AuthModal';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
 import { PlaylistView } from './components/PlaylistView';
+import { UpdateModal } from './components/UpdateModal';
 import {
   api,
   ApiError,
@@ -61,6 +65,7 @@ import {
   resetServerBaseUrl,
   setOnAuthExpired,
   setServerBaseUrl,
+  type AppReleaseInfo,
   type ArtistCard,
   type ArtistDetail,
   type DiscoverPayload,
@@ -73,6 +78,13 @@ import {
   type UserProfile,
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
+import {
+  clearSkippedVersion,
+  FALLBACK_APP_VERSION,
+  formatBytes,
+  getSkippedVersion,
+  isNewerVersion,
+} from './lib/version';
 
 /** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页） */
 type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
@@ -155,6 +167,18 @@ export default function App() {
   const [devServerUnlocked, setDevServerUnlocked] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // 客户端版本检查更新 & 管理员端内发版状态
+  const [appVersion, setAppVersion] = useState(FALLBACK_APP_VERSION);
+  const [cloudLatestRelease, setCloudLatestRelease] = useState<AppReleaseInfo | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppReleaseInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [relVersion, setRelVersion] = useState('');
+  const [relNotes, setRelNotes] = useState('');
+  const [relForce, setRelForce] = useState(false);
+  const [relFile, setRelFile] = useState<File | null>(null);
+  const [relUploading, setRelUploading] = useState(false);
+
   // 播放器状态、播放模式与右侧播放队列抽屉
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -193,8 +217,8 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    modalBlockingSpaceRef.current = authOpen || pickerTrack !== null;
-  }, [authOpen, pickerTrack]);
+    modalBlockingSpaceRef.current = authOpen || pickerTrack !== null || updateModalOpen;
+  }, [authOpen, pickerTrack, updateModalOpen]);
 
   /** 展示顶部浮层 Toast 提示 */
   const showToast = useCallback((msg: string) => {
@@ -258,7 +282,75 @@ export default function App() {
     }
   }, []);
 
-  /** 启动时恢复登录态、加载发现页三层唱片画廊并定时心跳 */
+  /** 检查云端是否有新版客户端可升级（支持启动静默检查与菜单手动点检） */
+  const checkAppUpdate = useCallback(
+    async (manual: boolean, localVerOverride?: string) => {
+      if (manual) setCheckingUpdate(true);
+      try {
+        const localVer = localVerOverride || appVersion;
+        const res = await api.app.version();
+        const latest = res.data?.has_release ? res.data.latest || null : null;
+        setCloudLatestRelease(latest);
+
+        if (latest && isNewerVersion(latest.version, localVer)) {
+          setAvailableUpdate(latest);
+          const skipped = getSkippedVersion();
+          if (manual || latest.force_update || skipped !== latest.version) {
+            if (manual) clearSkippedVersion();
+            setUpdateModalOpen(true);
+          }
+        } else {
+          setAvailableUpdate(null);
+          if (manual) {
+            showToast(`当前已是最新版本（v${localVer}）`);
+          }
+        }
+      } catch {
+        if (manual) {
+          showToast('检查更新失败，请稍后重试');
+        }
+      } finally {
+        if (manual) setCheckingUpdate(false);
+      }
+    },
+    [appVersion, showToast],
+  );
+
+  /** 管理员端内一键上传安装包并发布全员更新 */
+  const handlePublishRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!relFile) {
+      showToast('请先选择刚打包好的 .exe 或 .msi 安装包');
+      return;
+    }
+    const cleanVer = relVersion.trim().replace(/^[vV]/, '');
+    if (!/^\d+\.\d+\.\d+$/.test(cleanVer)) {
+      showToast('请填写三段式语义化版本号，例如 1.1.0');
+      return;
+    }
+
+    setRelUploading(true);
+    try {
+      const res = await api.app.uploadRelease({
+        version: cleanVer,
+        notes: relNotes,
+        forceUpdate: relForce,
+        file: relFile,
+      });
+      if (res.data) {
+        setCloudLatestRelease(res.data);
+        setRelFile(null);
+        setRelNotes('');
+        showToast(`已成功发布 v${res.data.version}，全员打开软件即自动收到更新提示！`);
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '上传发布失败，请检查网络连接');
+    } finally {
+      setRelUploading(false);
+    }
+  };
+
+  /** 启动时恢复登录态、加载发现页三层唱片画廊、读取真实版本号并静默检查更新 */
   useEffect(() => {
     setOnAuthExpired(() => {
       setUser(null);
@@ -281,12 +373,36 @@ export default function App() {
 
     refreshSystem();
     loadDiscover(0, 0);
+
+    // 读取 Tauri 内置版本号并在 2.5 秒后静默检查云端是否有新版本
+    let updateTimer: number | undefined;
+    const initVersionAndCheck = async () => {
+      let ver = FALLBACK_APP_VERSION;
+      if (isTauriRuntime()) {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const v = await invoke<string>('get_app_version');
+          if (v) ver = v;
+        } catch {
+          /* 降级使用默认版本号 */
+        }
+      }
+      setAppVersion(ver);
+      updateTimer = window.setTimeout(() => {
+        checkAppUpdate(false, ver);
+      }, 2500);
+    };
+    initVersionAndCheck();
+
     const timer = setInterval(refreshSystem, 15000);
     return () => {
       clearInterval(timer);
+      if (updateTimer) clearTimeout(updateTimer);
       setOnAuthExpired(null);
     };
-  }, [refreshSystem, loadDiscover, showToast]);
+    // 仅在应用首次挂载时初始化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** 登录用户变化时同步歌单与收藏库，并立刻按新账号画像刷新发现页 */
   useEffect(() => {
@@ -788,6 +904,15 @@ export default function App() {
         }}
       />
 
+      {/* 新版本检查更新与一键安装弹窗 */}
+      <UpdateModal
+        open={updateModalOpen}
+        currentVersion={appVersion}
+        release={availableUpdate}
+        onClose={() => setUpdateModalOpen(false)}
+        onNotify={showToast}
+      />
+
       {/* 全站通用的「添加到歌单」轻浮层 */}
       {pickerTrack && (
         <div className="modal-backdrop" onClick={() => setPickerTrack(null)}>
@@ -1037,7 +1162,10 @@ export default function App() {
                     onClick={() => setAccountMenuOpen((v) => !v)}
                     title={`${user.nickname} (@${user.username})`}
                   >
-                    <span className="avatar-ring">{userInitial}</span>
+                    <span className="avatar-ring">
+                      {userInitial}
+                      {availableUpdate && <span className="update-dot" />}
+                    </span>
                     <span className="account-nick">{user.nickname}</span>
                     <ChevronDown size={14} className="account-chevron" />
                   </button>
@@ -1102,6 +1230,24 @@ export default function App() {
                       >
                         <BarChart3 size={15} />
                         <span>听歌统计</span>
+                      </button>
+                      <button
+                        className="ap-item"
+                        disabled={checkingUpdate}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          checkAppUpdate(true);
+                        }}
+                      >
+                        {checkingUpdate ? (
+                          <Loader2 size={15} className="spin" />
+                        ) : availableUpdate ? (
+                          <Download size={15} />
+                        ) : (
+                          <RefreshCw size={15} />
+                        )}
+                        <span>{availableUpdate ? `升级到 v${availableUpdate.version}` : '检查更新'}</span>
+                        <span className="ap-ver-tag mono">v{appVersion}</span>
                       </button>
                       {canManageServer && (
                         <button
@@ -1491,85 +1637,180 @@ export default function App() {
               />
             )}
 
-            {/* 管理员专属：服务与节点设置（普通用户完全不可见、不可修改，恒定连接线上云端） */}
+            {/* 管理员专属：服务节点切换 + 客户端一键发版中心 */}
             {tab === 'backend' && canManageServer && (
-              <div className="panel-card">
-                <div className="panel-title">
-                  <Server size={20} />
-                  服务与节点设置（管理员专属）
-                </div>
-                <div className="panel-desc">
-                  所有客户端默认固定连接云端线上服务（{DEFAULT_SERVER_URL}），仅管理员可在此切换调试节点或恢复默认线上节点。
-                </div>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <input
-                    className="field-input"
-                    value={serverInput}
-                    onChange={(e) => setServerInput(e.target.value)}
-                    placeholder={DEFAULT_SERVER_URL}
-                  />
-                  <button
-                    className="btn-primary lg"
-                    onClick={() => {
-                      setServerBaseUrl(serverInput);
-                      setServerInput(getServerBaseUrl());
-                      refreshSystem();
-                      loadDiscover(discoverBatch, discoverHeroBatch);
-                      showToast('已更新服务地址');
-                    }}
-                  >
-                    保存并连接
-                  </button>
-                </div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <button
-                    className="btn-soft"
-                    onClick={() => {
-                      resetServerBaseUrl();
-                      setServerInput(DEFAULT_SERVER_URL);
-                      refreshSystem();
-                      loadDiscover(discoverBatch, discoverHeroBatch);
-                      showToast('已恢复默认线上云端节点');
-                    }}
-                  >
-                    恢复默认线上节点
-                  </button>
-                  <button
-                    className="btn-soft"
-                    onClick={() => {
-                      const localUrl = 'http://127.0.0.1:3080';
-                      setServerBaseUrl(localUrl);
-                      setServerInput(localUrl);
-                      refreshSystem();
-                      loadDiscover(discoverBatch, discoverHeroBatch);
-                      showToast('已切换至本机开发节点 (127.0.0.1:3080)');
-                    }}
-                  >
-                    切到本机开发节点 (127.0.0.1:3080)
-                  </button>
-                </div>
-                <div className="telemetry-box">
-                  <div className="pulse-kv">
-                    <span>连接状态</span>
-                    <b>{health ? '已连接' : '未连接'}</b>
+              <div className="admin-stack">
+                <div className="panel-card">
+                  <div className="panel-title">
+                    <Server size={20} />
+                    服务与节点设置（管理员专属）
                   </div>
-                  <div className="pulse-kv">
-                    <span>数据库</span>
-                    <b>{health?.db_driver ?? '--'}</b>
+                  <div className="panel-desc">
+                    所有客户端默认固定连接云端线上服务（{DEFAULT_SERVER_URL}），仅管理员可在此切换调试节点或恢复默认线上节点。
                   </div>
-                  <div className="pulse-kv">
-                    <span>缓存服务</span>
-                    <b>{health?.cache_backend ?? '--'}</b>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <input
+                      className="field-input"
+                      value={serverInput}
+                      onChange={(e) => setServerInput(e.target.value)}
+                      placeholder={DEFAULT_SERVER_URL}
+                    />
+                    <button
+                      className="btn-primary lg"
+                      onClick={() => {
+                        setServerBaseUrl(serverInput);
+                        setServerInput(getServerBaseUrl());
+                        refreshSystem();
+                        loadDiscover(discoverBatch, discoverHeroBatch);
+                        showToast('已更新服务地址');
+                      }}
+                    >
+                      保存并连接
+                    </button>
                   </div>
-                  <div className="pulse-kv">
-                    <span>已运行</span>
-                    <b>{health ? `${health.uptime_secs} 秒` : '--'}</b>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-soft"
+                      onClick={() => {
+                        resetServerBaseUrl();
+                        setServerInput(DEFAULT_SERVER_URL);
+                        refreshSystem();
+                        loadDiscover(discoverBatch, discoverHeroBatch);
+                        showToast('已恢复默认线上云端节点');
+                      }}
+                    >
+                      恢复默认线上节点
+                    </button>
+                    <button
+                      className="btn-soft"
+                      onClick={() => {
+                        const localUrl = 'http://127.0.0.1:3080';
+                        setServerBaseUrl(localUrl);
+                        setServerInput(localUrl);
+                        refreshSystem();
+                        loadDiscover(discoverBatch, discoverHeroBatch);
+                        showToast('已切换至本机开发节点 (127.0.0.1:3080)');
+                      }}
+                    >
+                      切到本机开发节点 (127.0.0.1:3080)
+                    </button>
                   </div>
-                  <div className="pulse-kv">
-                    <span>当前地址</span>
-                    <b>{getServerBaseUrl()}</b>
+                  <div className="telemetry-box">
+                    <div className="pulse-kv">
+                      <span>连接状态</span>
+                      <b>{health ? '已连接' : '未连接'}</b>
+                    </div>
+                    <div className="pulse-kv">
+                      <span>数据库</span>
+                      <b>{health?.db_driver ?? '--'}</b>
+                    </div>
+                    <div className="pulse-kv">
+                      <span>缓存服务</span>
+                      <b>{health?.cache_backend ?? '--'}</b>
+                    </div>
+                    <div className="pulse-kv">
+                      <span>已运行</span>
+                      <b>{health ? `${health.uptime_secs} 秒` : '--'}</b>
+                    </div>
+                    <div className="pulse-kv">
+                      <span>当前地址</span>
+                      <b>{getServerBaseUrl()}</b>
+                    </div>
                   </div>
                 </div>
+
+                {/* 管理员端内一键发布客户端新版本，推送全员自动弹窗升级 */}
+                <form className="panel-card" onSubmit={handlePublishRelease}>
+                  <div className="panel-title">
+                    <Upload size={20} />
+                    发布客户端新版本（全员自动推送更新）
+                  </div>
+                  <div className="panel-desc">
+                    选择新打包的 Windows 安装包（.exe / .msi）上传到云端服务器，所有已安装用户下次打开软件即自动弹出更新提示，一键高速覆盖升级。
+                  </div>
+
+                  <div className="telemetry-box">
+                    <div className="pulse-kv">
+                      <span>本机客户端版本</span>
+                      <b>v{appVersion}</b>
+                    </div>
+                    <div className="pulse-kv">
+                      <span>云端最新已发布</span>
+                      <b>
+                        {cloudLatestRelease
+                          ? `v${cloudLatestRelease.version} (${formatBytes(cloudLatestRelease.size_bytes)})`
+                          : '暂未发布线上版本'}
+                      </b>
+                    </div>
+                  </div>
+
+                  <div className="auth-row-2">
+                    <label className="auth-field">
+                      <span>新版本号（如 1.1.0）</span>
+                      <div className="auth-input-wrap">
+                        <input
+                          required
+                          value={relVersion}
+                          onChange={(e) => setRelVersion(e.target.value)}
+                          placeholder="例如 1.1.0"
+                        />
+                      </div>
+                    </label>
+                    <label className="auth-field">
+                      <span>选择安装包文件（.exe / .msi）</span>
+                      <label className="release-file-picker">
+                        <Upload size={14} />
+                        <span>{relFile ? `${relFile.name} (${formatBytes(relFile.size)})` : '点击选择安装包文件…'}</span>
+                        <input
+                          type="file"
+                          accept=".exe,.msi"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setRelFile(f);
+                            // 自动从标准命名（如 MusicFree_1.1.0_x64-setup.exe）预填版本号
+                            if (f && !relVersion) {
+                              const m = f.name.match(/(\d+\.\d+\.\d+)/);
+                              if (m) setRelVersion(m[1]);
+                            }
+                          }}
+                        />
+                      </label>
+                    </label>
+                  </div>
+
+                  <label className="auth-field">
+                    <span>更新日志（将直接展示在用户的更新弹窗中）</span>
+                    <textarea
+                      className="release-notes-input"
+                      rows={4}
+                      value={relNotes}
+                      onChange={(e) => setRelNotes(e.target.value)}
+                      placeholder={'1. 新增双语同步歌词与一键译文开关\n2. AI 升级歌词找歌与曲库实查 Agent'}
+                    />
+                  </label>
+
+                  <div className="auth-options-row">
+                    <label className="release-force-check">
+                      <input
+                        type="checkbox"
+                        checked={relForce}
+                        onChange={(e) => setRelForce(e.target.checked)}
+                      />
+                      <span>标记为重要强制更新（用户弹窗不可跳过）</span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      className="btn-primary lg"
+                      disabled={relUploading || !isAdmin}
+                      title={!isAdmin ? '请先使用管理员账号登录后再发布' : undefined}
+                    >
+                      {relUploading ? <Loader2 size={15} className="spin" /> : <Upload size={15} />}
+                      {relUploading ? '正在上传并校验…' : '上传并推送全员更新'}
+                    </button>
+                  </div>
+                </form>
               </div>
             )}
           </div>

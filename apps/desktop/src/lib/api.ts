@@ -234,6 +234,24 @@ export interface HealthStatus {
   uptime_secs: number;
 }
 
+/** 云端发布的客户端版本元信息 */
+export interface AppReleaseInfo {
+  version: string;
+  notes: string;
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  force_update: boolean;
+  published_at: string;
+  download_path: string;
+}
+
+/** 检查更新接口响应 */
+export interface AppVersionPayload {
+  has_release: boolean;
+  latest?: AppReleaseInfo | null;
+}
+
 /** 统一 REST 响应信封 */
 export interface ApiEnvelope<T> {
   code: number;
@@ -473,6 +491,62 @@ function toTrackPayload(track: Track) {
 export const api = {
   /** 后端健康检查与数据库/缓存驱动遥测 */
   health: () => request<HealthStatus>('/api/v1/health'),
+
+  /** 自托管客户端版本检查、云端高速下载与管理员一键发版 */
+  app: {
+    version: () => request<AppVersionPayload>('/api/v1/app/version'),
+
+    downloadUrl: (downloadPath: string) => {
+      if (downloadPath.startsWith('http://') || downloadPath.startsWith('https://')) {
+        return downloadPath;
+      }
+      return `${getServerBaseUrl()}${downloadPath.startsWith('/') ? '' : '/'}${downloadPath}`;
+    },
+
+    /** 管理员专属：流式上传新版本安装包到云端并立刻向全员推送更新 */
+    uploadRelease: async (
+      params: { version: string; notes: string; forceUpdate: boolean; file: File },
+      allowRetry = true,
+    ): Promise<ApiEnvelope<AppReleaseInfo>> => {
+      const base = getServerBaseUrl();
+      const token = getAccessToken();
+      const qs = new URLSearchParams({
+        version: params.version.trim(),
+        filename: params.file.name,
+        notes: params.notes.trim(),
+        force_update: String(params.forceUpdate),
+      });
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch(`${base}/api/v1/app/releases?${qs.toString()}`, {
+        method: 'POST',
+        headers,
+        body: params.file,
+      });
+
+      let payload: ApiEnvelope<AppReleaseInfo>;
+      try {
+        payload = (await res.json()) as ApiEnvelope<AppReleaseInfo>;
+      } catch {
+        throw new ApiError(res.status, `上传响应异常 (HTTP ${res.status})`, res.status);
+      }
+
+      if (res.status === 401 && payload.code === 40101 && allowRetry) {
+        const refreshed = await trySilentRefresh();
+        if (refreshed) {
+          return api.app.uploadRelease(params, false);
+        }
+      }
+
+      if (!res.ok || payload.code !== 0) {
+        throw new ApiError(payload.code || res.status, payload.message || `HTTP ${res.status}`, res.status);
+      }
+      return payload;
+    },
+  },
 
   /** 获取发现页三层真实高清唱片画廊（已登录自动融合用户画像，支持双区独立换一批） */
   discover: (batch = 0, heroBatch = 0) =>

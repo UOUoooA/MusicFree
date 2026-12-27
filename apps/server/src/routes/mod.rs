@@ -10,6 +10,7 @@
 // =============================================================================
 
 pub mod ai;
+pub mod app_release;
 pub mod auth;
 pub mod favorites;
 pub mod history;
@@ -36,6 +37,7 @@ pub fn api_router() -> Router<AppState> {
         .nest("/history", history::router())
         .nest("/music", music::router())
         .nest("/ai", ai::router())
+        .nest("/app", app_release::router())
 }
 
 /// GET /api/v1/health —— 供桌面端遥测卡片与 Docker/云服务器健康探针调用

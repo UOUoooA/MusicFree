@@ -35,6 +35,7 @@ async fn make_app_with_limits(auth_per_min: u64, ai_per_day: u64) -> axum::Route
         llm_base_url: None,
         llm_api_key: None,
         llm_model: None,
+        releases_dir: "data/releases-test".to_string(),
     };
 
     let db = match Database::connect("sqlite::memory:").await {
