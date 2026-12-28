@@ -1,0 +1,448 @@
+# =============================================================================
+# MusicFree Windows 桌面端全自动构建与云端发版流水线（Build & Release Desktop CD）
+# 职责：彻底告别本地手动编译与拖包上传！云端自动完成：
+#   1. 质量门禁（TypeScript + Vite + Rust Desktop Clippy 零警告 + 单元测试）；
+#   2. 在 Windows 云主机编译打包原生 NSIS 安装包（MusicFree_<ver>_x64-setup.exe）；
+#   3. 自动计算 SHA-256、生成标准 latest.json 与中文更新日志；
+#   4. 复用已配好的阿里云免密 SSH 密钥，原子发布到阿里云并执行线上接口与下载头双验收，
+#      全员客户端打开即自动弹窗一键高速升级（同时可选归档到 GitHub Releases）。
+#
+# 两种黄金标准触发方式（零误触，平时改 UI/图标推 dev 不会浪费时间乱发版）：
+#   - 方式 A（标准发版）：推送语义化版本标签（例如 git tag v1.2.0 && git push origin v1.2.0）；
+#   - 方式 B（随时点发）：在 GitHub Actions 页面点击 Run workflow，支持自定义版本号、更新日志与强制更新。
+# =============================================================================
+
+name: Build & Release Desktop (CD)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（如 1.2.0；留空则自动读取 tauri.conf.json 当前版本）"
+        required: false
+        default: ""
+        type: string
+      notes:
+        description: "面向用户的更新日志（留空则自动提取最近提交记录；可用 \\n 换行）"
+        required: false
+        default: ""
+        type: string
+      force_update:
+        description: "标记为重要强制更新（用户更新弹窗不可跳过）"
+        required: false
+        default: false
+        type: boolean
+      publish_to_aliyun:
+        description: "自动发布到阿里云服务器（全员客户端立刻收到更新提示）"
+        required: false
+        default: true
+        type: boolean
+      create_github_release:
+        description: "同时归档到 GitHub Releases 页面留存历史安装包"
+        required: false
+        default: true
+        type: boolean
+
+# 防止连续多次发版并发抢写阿里云 latest.json
+concurrency:
+  group: musicfree-desktop-cd
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: 1. Windows 门禁校验与自动打包 NSIS 安装包
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      filename: ${{ steps.meta.outputs.filename }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+      size_bytes: ${{ steps.meta.outputs.size_bytes }}
+      publish_aliyun: ${{ steps.meta.outputs.publish_aliyun }}
+      publish_github: ${{ steps.meta.outputs.publish_github }}
+    steps:
+      - name: 拉取完整仓库历史（用于自动生成更新日志）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析版本号并同步三处版本清单
+        id: resolve-ver
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+          $tauriConfPath = "apps/desktop/src-tauri/tauri.conf.json"
+          $tauriConf = Get-Content -Raw -Encoding UTF8 $tauriConfPath | ConvertFrom-Json
+          $currentVer = [string]$tauriConf.version
+
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+            $ver = $env:INPUT_VERSION.Trim() -replace '^[vV]', ''
+          } elseif ($env:REF_TYPE -eq "tag") {
+            $ver = $env:REF_NAME.Trim() -replace '^[vV]', ''
+          } else {
+            $ver = $currentVer.Trim() -replace '^[vV]', ''
+          }
+
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            throw "无效的语义化版本号: '$ver'（必须为三段式，例如 1.2.0）"
+          }
+
+          Write-Host "本次目标发布版本: v$ver（仓库原版本: v$currentVer）"
+
+          # 若通过 Tag 或手动表单覆写了版本号，自动在 CI 工作区同步 Cargo.toml / tauri.conf.json / version.ts
+          # 确保安装包内嵌 CARGO_PKG_VERSION 与对外发布版本号 100% 一致，杜绝无限循环弹窗
+          if ($ver -ne $currentVer) {
+            Write-Host "正在同步 CI 工作区版本号至 $ver ..."
+            $cargoToml = Get-Content -Raw -Encoding UTF8 "Cargo.toml"
+            $cargoToml = [regex]::Replace($cargoToml, '(?m)^version\s*=\s*"\d+\.\d+\.\d+"', "version = `"$ver`"", 1)
+            [System.IO.File]::WriteAllText((Resolve-Path "Cargo.toml"), $cargoToml, $utf8NoBom)
+
+            $tauriRaw = Get-Content -Raw -Encoding UTF8 $tauriConfPath
+            $tauriRaw = [regex]::Replace($tauriRaw, '"version"\s*:\s*"\d+\.\d+\.\d+"', "`"version`": `"$ver`"", 1)
+            [System.IO.File]::WriteAllText((Resolve-Path $tauriConfPath), $tauriRaw, $utf8NoBom)
+
+            $verTsPath = "apps/desktop/src/lib/version.ts"
+            $verTs = Get-Content -Raw -Encoding UTF8 $verTsPath
+            $verTs = [regex]::Replace($verTs, "FALLBACK_APP_VERSION\s*=\s*'\d+\.\d+\.\d+'", "FALLBACK_APP_VERSION = '$ver'", 1)
+            [System.IO.File]::WriteAllText((Resolve-Path $verTsPath), $verTs, $utf8NoBom)
+          }
+
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: 安装 pnpm 11
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装 Rust 稳定版工具链（MSVC）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: 缓存桌面端 Rust 依赖与编译产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "desktop-win-msvc"
+
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 桌面端发布前门禁（TypeScript + Clippy 零警告 + 单元测试）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm --filter @musicfree/desktop build
+          cargo clippy -p musicfree-desktop --all-targets -- -D warnings
+          cargo test -p musicfree-desktop --lib
+
+      - name: 编译打包 Windows NSIS 安装包
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm build:desktop
+
+      - name: 校验安装包、计算 SHA-256 并生成标准 latest.json
+        id: meta
+        shell: pwsh
+        env:
+          TARGET_VERSION: ${{ steps.resolve-ver.outputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          INPUT_FORCE: ${{ inputs.force_update }}
+          INPUT_PUBLISH_ALIYUN: ${{ inputs.publish_to_aliyun }}
+          INPUT_CREATE_GH_RELEASE: ${{ inputs.create_github_release }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [Console]::OutputEncoding = $utf8NoBom
+          $OutputEncoding = $utf8NoBom
+          $ver = $env:TARGET_VERSION
+
+          # 兼容工作区根目录 target 与 crate 子目录 target 两种产出路径
+          $candidates = @(
+            "target/release/bundle/nsis",
+            "apps/desktop/src-tauri/target/release/bundle/nsis"
+          )
+          $installer = $null
+          foreach ($dir in $candidates) {
+            if (Test-Path $dir) {
+              $found = Get-ChildItem -Path $dir -Filter "*-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              if ($found) {
+                $installer = $found
+                break
+              }
+            }
+          }
+          if (-not $installer) {
+            throw "未找到打包生成的 NSIS 安装包 (*-setup.exe)，请检查 Tauri 构建日志"
+          }
+
+          $filename = "MusicFree_${ver}_x64-setup.exe"
+          $distDir = Join-Path (Get-Location) "release-dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          $destExe = Join-Path $distDir $filename
+          Copy-Item -Path $installer.FullName -Destination $destExe -Force
+
+          $sizeBytes = (Get-Item $destExe).Length
+          $sha256 = (Get-FileHash -Path $destExe -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          # 组装面向用户的干净中文更新日志
+          $notes = ""
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_NOTES)) {
+            $notes = ($env:INPUT_NOTES -replace '\\n', "`n").Trim()
+          } else {
+            $prevTag = ""
+            try {
+              $tags = @(git tag --list "v*" --sort=-v:refname 2>$null | Where-Object { $_ -ne "v$ver" })
+              if ($tags.Count -gt 0) { $prevTag = $tags[0] }
+            } catch {
+              $prevTag = ""
+            }
+
+            $logRange = if ($prevTag) { "${prevTag}..HEAD" } else { "-n 6" }
+            $rawSubjects = if ($prevTag) {
+              @(git -c core.quotepath=false -c i18n.logOutputEncoding=utf-8 log --no-merges --pretty=format:%s $logRange 2>$null | Select-Object -First 8)
+            } else {
+              @(git -c core.quotepath=false -c i18n.logOutputEncoding=utf-8 log --no-merges -n 6 --pretty=format:%s 2>$null)
+            }
+
+            $lines = [System.Collections.Generic.List[string]]::new()
+            $idx = 1
+            foreach ($subj in $rawSubjects) {
+              if ([string]::IsNullOrWhiteSpace($subj)) { continue }
+              # 去掉 Conventional Commits 英文类型前缀，让终端用户看到纯粹易读的中文说明
+              $clean = ($subj -replace '^(feat|fix|style|refactor|perf|chore|docs|ci|build)(\([^)]*\))?:\s*', '').Trim()
+              if (-not [string]::IsNullOrWhiteSpace($clean)) {
+                $lines.Add("$idx. $clean")
+                $idx++
+              }
+              if ($idx -gt 6) { break }
+            }
+            if ($lines.Count -gt 0) {
+              $notes = ($lines -join "`n")
+            } else {
+              $notes = "MusicFree v$ver 体验优化与问题修复"
+            }
+          }
+
+          $forceUpdate = ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_FORCE -eq "true")
+          $publishedAt = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+          # 字段与 crates/shared-types/src/lib.rs 中的 AppReleaseInfo 严格 100% 对齐
+          $manifest = [ordered]@{
+            version       = $ver
+            notes         = $notes
+            filename      = $filename
+            size_bytes    = [int64]$sizeBytes
+            sha256        = $sha256
+            force_update  = $forceUpdate
+            published_at  = $publishedAt
+            download_path = "/api/v1/app/download/$filename"
+          }
+          $manifestJson = $manifest | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText((Join-Path $distDir "latest.json"), $manifestJson, $utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $distDir "notes.md"), $notes, $utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $distDir "SHA256SUMS.txt"), "$sha256  $filename`n", $utf8NoBom)
+
+          $publishAliyun = if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            if ($env:INPUT_PUBLISH_ALIYUN -eq "false") { "false" } else { "true" }
+          } else {
+            "true"
+          }
+          $publishGithub = if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            if ($env:INPUT_CREATE_GH_RELEASE -eq "false") { "false" } else { "true" }
+          } elseif ($env:REF_TYPE -eq "tag") {
+            "true"
+          } else {
+            "true"
+          }
+
+          Write-Host "✅ 安装包生成成功: $filename ($sizeBytes bytes)"
+          Write-Host "✅ SHA-256: $sha256"
+          Write-Host "📝 更新日志:`n$notes"
+
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "filename=$filename" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "size_bytes=$sizeBytes" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish_aliyun=$publishAliyun" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish_github=$publishGithub" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: 上传构建产物（供下游自动发布与 30 天回溯下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-bundle
+          path: release-dist/
+          retention-days: 30
+
+  github-release:
+    name: 2. 同步归档到 GitHub Releases
+    needs: build-windows
+    if: needs.build-windows.outputs.publish_github == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-release-bundle
+          path: release-dist
+
+      - name: 创建或更新 GitHub Release 并附带安装包
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.build-windows.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: MusicFree v${{ needs.build-windows.outputs.version }}
+          body_path: release-dist/notes.md
+          make_latest: true
+          files: |
+            release-dist/${{ needs.build-windows.outputs.filename }}
+            release-dist/SHA256SUMS.txt
+
+  publish-aliyun:
+    name: 3. 免密发布到阿里云并执行线上双验收
+    needs: build-windows
+    if: needs.build-windows.outputs.publish_aliyun == 'true'
+    runs-on: ubuntu-latest
+    env:
+      ALIYUN_HOST: ${{ secrets.ALIYUN_HOST }}
+      ALIYUN_USER: ${{ secrets.ALIYUN_USER }}
+      ALIYUN_SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+      REL_VERSION: ${{ needs.build-windows.outputs.version }}
+      REL_FILENAME: ${{ needs.build-windows.outputs.filename }}
+      REL_SHA256: ${{ needs.build-windows.outputs.sha256 }}
+      REL_SIZE: ${{ needs.build-windows.outputs.size_bytes }}
+    steps:
+      - name: 检查是否已配置阿里云免密部署 Secrets
+        id: check-secrets
+        run: |
+          if [ -z "$ALIYUN_HOST" ] || [ -z "$ALIYUN_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ 尚未配置 ALIYUN_HOST / ALIYUN_SSH_KEY Secrets，跳过阿里云自动发布（安装包已在 Artifacts / GitHub Releases 就绪）。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 下载构建产物
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-release-bundle
+          path: release-dist
+
+      - name: 上传安装包至阿里云并原子切换版本清单（含权限对齐与线上双验收）
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          SSH_USER="${ALIYUN_USER:-root}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$ALIYUN_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$ALIYUN_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          REMOTE_TMP="/tmp/musicfree-desktop-release"
+          SSH_OPTS=(-i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=15)
+
+          echo "==> [1/4] 传输安装包与版本清单至阿里云临时目录"
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ALIYUN_HOST}" "rm -rf '${REMOTE_TMP}' && mkdir -p '${REMOTE_TMP}'"
+          scp "${SSH_OPTS[@]}" \
+            "release-dist/${REL_FILENAME}" \
+            "release-dist/latest.json" \
+            "${SSH_USER}@${ALIYUN_HOST}:${REMOTE_TMP}/"
+
+          echo "==> [2/4] 校验远端文件完整性并原子写入 musicfree-server 容器卷"
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ALIYUN_HOST}" \
+            "REL_VERSION='${REL_VERSION}' REL_FILENAME='${REL_FILENAME}' REL_SHA256='${REL_SHA256}' REL_SIZE='${REL_SIZE}' REMOTE_TMP='${REMOTE_TMP}' bash -s" <<'REMOTE_EOF'
+            set -euo pipefail
+            trap 'rm -rf "${REMOTE_TMP}"' EXIT
+
+            # 1. 校验跨国传输后安装包 SHA-256 零损坏
+            ACTUAL_SHA="$(sha256sum "${REMOTE_TMP}/${REL_FILENAME}" | awk '{print $1}')"
+            if [ "${ACTUAL_SHA}" != "${REL_SHA256}" ]; then
+              echo "❌ 远端文件 SHA-256 校验不匹配：期望 ${REL_SHA256}，实际 ${ACTUAL_SHA}"
+              exit 1
+            fi
+            echo "✅ 远端传输完整性校验通过 (${ACTUAL_SHA})"
+
+            # 2. 确认后端容器正在运行
+            if ! docker ps --format '{{.Names}}' | grep -qx 'musicfree-server'; then
+              echo "❌ 未检测到运行中的 musicfree-server 容器，无法发布客户端版本"
+              exit 1
+            fi
+
+            # 3. 先拷贝为 .tmp 再在容器内对齐非 root 属主 (10001:10001) 并原子 mv 切换
+            docker cp "${REMOTE_TMP}/${REL_FILENAME}" "musicfree-server:/app/releases/${REL_FILENAME}.uploading.tmp"
+            docker cp "${REMOTE_TMP}/latest.json" "musicfree-server:/app/releases/latest.json.tmp"
+
+            docker exec -u 0 -e "REL_FILENAME=${REL_FILENAME}" musicfree-server sh -eu -c '
+              chown 10001:10001 "/app/releases/${REL_FILENAME}.uploading.tmp" "/app/releases/latest.json.tmp"
+              chmod 644 "/app/releases/${REL_FILENAME}.uploading.tmp" "/app/releases/latest.json.tmp"
+              mv -f "/app/releases/${REL_FILENAME}.uploading.tmp" "/app/releases/${REL_FILENAME}"
+              mv -f "/app/releases/latest.json.tmp" "/app/releases/latest.json"
+
+              # 自动清理历史冗余安装包，只保留最新 3 个 .exe / .msi 文件防止磁盘被占满
+              cd /app/releases
+              ls -1t *.exe *.msi 2>/dev/null | tail -n +4 | xargs -r rm -f --
+            '
+
+            echo "==> [3/4] 验收版本检查接口 /api/v1/app/version"
+            VER_JSON="$(curl -fsS --max-time 5 http://127.0.0.1:3080/api/v1/app/version)"
+            echo "线上版本返回: ${VER_JSON}"
+            if ! echo "${VER_JSON}" | grep -q "\"version\":\"${REL_VERSION}\"" || ! echo "${VER_JSON}" | grep -q "\"sha256\":\"${REL_SHA256}\""; then
+              echo "❌ /api/v1/app/version 返回的版本号或校验和与本次发布不一致！"
+              exit 1
+            fi
+
+            echo "==> [4/4] 验收安装包下载头（确认 200 OK、体积一致且未被 Gzip 压缩）"
+            HDRS="$(curl -fsSI --max-time 5 "http://127.0.0.1:3080/api/v1/app/download/${REL_FILENAME}" | tr -d '\r')"
+            echo "${HDRS}"
+            if ! echo "${HDRS}" | grep -iq "^content-length: *${REL_SIZE}$"; then
+              echo "❌ 下载接口 Content-Length 与安装包实际大小 (${REL_SIZE}) 不匹配！"
+              exit 1
+            fi
+            if echo "${HDRS}" | grep -iq "^content-encoding: *gzip"; then
+              echo "❌ 下载接口被错误启用了 gzip 压缩！"
+              exit 1
+            fi
+
+            echo "🎉 桌面端 v${REL_VERSION} 已成功发布到阿里云，全员打开软件即自动收到更新提示！"
+          REMOTE_EOF
+
+      - name: 输出中文发布摘要报告
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: |
+          {
+            echo "## 🎉 MusicFree 桌面端 v${REL_VERSION} 自动发布成功"
+            echo ""
+            echo "| 指标 | 详情 |"
+            echo "| --- | --- |"
+            echo "| 版本号 | \`v${REL_VERSION}\` |"
+            echo "| 安装包文件名 | \`${REL_FILENAME}\` |"
+            echo "| 文件体积 | \`${REL_SIZE}\` 字节 |"
+            echo "| SHA-256 | \`${REL_SHA256}\` |"
+            echo "| 阿里云直连下载 | http://${ALIYUN_HOST}:3080/api/v1/app/download/${REL_FILENAME} |"
+            echo "| 线上验收状态 | ✅ 版本清单匹配 + 体积校验通过 + 零 Gzip 污染 |"
+          } >> "$GITHUB_STEP_SUMMARY"

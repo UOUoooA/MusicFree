@@ -130,6 +130,19 @@ cat ~/.ssh/musicfree_deploy
 
 ---
 
+## 第六步：Windows 桌面端全自动打包与全员推更（无需本地编译、无需手拖上传！）
+
+项目已内置桌面端三阶段自动发布流水线（`.github/workflows/publish-desktop.yml`）：
+`Windows 云端编译与 NSIS 打包` -> `自动归档 GitHub Releases` -> `复用上述阿里云免密密钥原子推送到线上并双验收`（**不需要新增任何 Secret**）。
+
+支持 2 种极简零误触发版方式（平时改小界面、换图标推 `dev` 不会乱触发打包）：
+1. **打语义化标签自动发版**：执行 `git tag v1.2.0 && git push origin v1.2.0`（流水线会自动同步三处版本号并提取提交记录作为中文更新日志）；
+2. **GitHub 网页一键点发**：打开 GitHub -> **Actions -> Build & Release Desktop (CD) -> Run workflow**，可自定义版本号、更新日志与是否开启强制更新。
+
+流水线变绿后，所有已安装用户（含你自己）打开软件或点「检查更新」，即可自动从阿里云 200M 带宽高速覆盖升级！
+
+---
+
 ## 日常运维与备份速查
 
 ```bash
