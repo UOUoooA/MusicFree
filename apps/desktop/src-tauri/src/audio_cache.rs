@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::{Body, Bytes},
@@ -64,6 +64,57 @@ pub struct DownloadTrackResult {
     pub filename: String,
     pub size_bytes: u64,
     pub from_cache: bool,
+    pub ext: String,
+}
+
+/// 实时推送给前端的歌曲下载进度事件载体
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackDownloadProgress {
+    pub track_id: String,
+    pub downloaded: u64,
+    pub total: u64,
+    pub percent: u8,
+    pub speed_bps: u64,
+}
+
+/// 持久化保存在本地的已下载歌曲记录（支撑「下载管理 -> 已下载」完整列表与离线播放）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadedTrackRecord {
+    pub track_id: String,
+    pub source: String,
+    pub source_id: String,
+    pub title: String,
+    pub artists: String,
+    pub album: String,
+    pub duration_ms: u64,
+    pub cover_url: Option<String>,
+    pub quality_label: String,
+    pub ext: String,
+    pub filename: String,
+    pub saved_path: String,
+    pub size_bytes: u64,
+    pub downloaded_at_ms: u64,
+}
+
+/// 前端发起单曲下载时的完整曲目元信息入参
+#[derive(Debug, Clone, Deserialize)]
+pub struct DownloadTrackInput {
+    pub url: String,
+    pub track_id: String,
+    pub source: String,
+    pub source_id: String,
+    pub title: String,
+    pub artists: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub quality_label: String,
+    #[serde(default)]
+    pub ext: String,
 }
 
 /// RAII 并发锁与残片清理守卫：无论任务正常结束、报错还是被前端切歌中断，都会自动释放锁并清理未完成 `.part`
@@ -193,7 +244,7 @@ impl AudioCacheManager {
 
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(12))
-            .timeout(Duration::from_secs(180))
+            .read_timeout(Duration::from_secs(45))
             .no_gzip()
             .no_brotli()
             .user_agent(format!("MusicFree-Desktop/{}", env!("CARGO_PKG_VERSION")))
@@ -218,6 +269,185 @@ impl AudioCacheManager {
 
     fn part_path(&self, safe_id: &str) -> PathBuf {
         self.cache_dir.join(format!("{safe_id}.part"))
+    }
+
+    /// 本地已下载歌曲元数据索引文件路径（存在应用数据目录，保持用户音乐文件夹干净）
+    fn downloads_index_path(&self) -> PathBuf {
+        self.cache_dir
+            .parent()
+            .unwrap_or(&self.cache_dir)
+            .join("downloads_index.json")
+    }
+
+    /// 读取持久化的下载索引列表
+    async fn load_downloads_index(&self) -> Vec<DownloadedTrackRecord> {
+        let path = self.downloads_index_path();
+        let Ok(raw) = fs::read_to_string(&path).await else {
+            return Vec::new();
+        };
+        serde_json::from_str::<Vec<DownloadedTrackRecord>>(&raw).unwrap_or_default()
+    }
+
+    /// 原子写回下载索引列表
+    async fn save_downloads_index(&self, records: &[DownloadedTrackRecord]) {
+        let path = self.downloads_index_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent).await;
+        }
+        let tmp = path.with_extension("json.tmp");
+        if let Ok(json) = serde_json::to_string_pretty(records) {
+            if fs::write(&tmp, json).await.is_ok() {
+                let _ = fs::rename(&tmp, &path).await;
+            }
+        }
+    }
+
+    /// 登记一条新下载完成的歌曲（按 saved_path/track_id 去重并置顶）
+    async fn record_downloaded_track(&self, rec: DownloadedTrackRecord) {
+        let mut list = self.load_downloads_index().await;
+        list.retain(|x| x.track_id != rec.track_id && x.saved_path != rec.saved_path);
+        list.insert(0, rec);
+        self.save_downloads_index(&list).await;
+    }
+
+    /// 列出全部本地已下载歌曲：
+    ///   1. 优先读取持久化索引并核实文件仍存在，自动剔除用户手工删掉的失效条目；
+    ///   2. 顺带扫描 `Music\MusicFree` 目录中历史已下载的音频文件（兼容升级前旧下载），无缝合并展示！
+    pub async fn list_downloaded_tracks(&self) -> Vec<DownloadedTrackRecord> {
+        let indexed = self.load_downloads_index().await;
+        let mut valid: Vec<DownloadedTrackRecord> = Vec::with_capacity(indexed.len());
+        let mut known_filenames: HashSet<String> = HashSet::new();
+        let mut dirty = false;
+
+        for mut item in indexed {
+            let p = PathBuf::from(&item.saved_path);
+            if let Ok(meta) = fs::metadata(&p).await {
+                if meta.is_file() {
+                    item.size_bytes = meta.len();
+                    known_filenames.insert(item.filename.to_lowercase());
+                    valid.push(item);
+                    continue;
+                }
+            }
+            dirty = true;
+        }
+
+        // 扫描下载目录中的存量歌曲文件（例如升级前下载的歌曲），补齐展示
+        if let Ok(mut rd) = fs::read_dir(&self.downloads_dir).await {
+            while let Ok(Some(entry)) = rd.next_entry().await {
+                let path = entry.path();
+                let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if known_filenames.contains(&fname.to_lowercase()) {
+                    continue;
+                }
+                let lower = fname.to_lowercase();
+                let ext = if lower.ends_with(".flac") {
+                    "flac"
+                } else if lower.ends_with(".mp3") {
+                    "mp3"
+                } else if lower.ends_with(".m4a") {
+                    "m4a"
+                } else if lower.ends_with(".wav") {
+                    "wav"
+                } else {
+                    continue;
+                };
+                let Ok(meta) = entry.metadata().await else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(fname);
+                let (artists, title) = match stem.split_once(" - ") {
+                    Some((a, t)) => (a.trim().to_string(), t.trim().to_string()),
+                    None => ("本地音频".to_string(), stem.to_string()),
+                };
+                let mtime_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let quality_label = if ext == "flac" || ext == "wav" {
+                    "SQ 无损".to_string()
+                } else {
+                    "HQ 高品".to_string()
+                };
+                valid.push(DownloadedTrackRecord {
+                    track_id: format!("local:{fname}"),
+                    source: "netease".to_string(),
+                    source_id: fname.to_string(),
+                    title,
+                    artists,
+                    album: "本地已下载".to_string(),
+                    duration_ms: 0,
+                    cover_url: None,
+                    quality_label,
+                    ext: ext.to_string(),
+                    filename: fname.to_string(),
+                    saved_path: path.to_string_lossy().to_string(),
+                    size_bytes: meta.len(),
+                    downloaded_at_ms: mtime_ms,
+                });
+                dirty = true;
+            }
+        }
+
+        valid.sort_by_key(|r| std::cmp::Reverse(r.downloaded_at_ms));
+        if dirty {
+            self.save_downloads_index(&valid).await;
+        }
+        valid
+    }
+
+    /// 校验目标路径是否严格位于 `downloads_dir` 目录内，彻底防止越权删改其他系统文件
+    fn ensure_inside_downloads_dir(&self, target: &Path) -> Result<PathBuf, String> {
+        let base = std::fs::canonicalize(&self.downloads_dir)
+            .map_err(|e| format!("无法访问下载目录：{e}"))?;
+        let canon =
+            std::fs::canonicalize(target).map_err(|e| format!("本地文件不存在或已被移走：{e}"))?;
+        if !canon.starts_with(&base) || !canon.is_file() {
+            return Err("非法文件路径，仅允许操作下载目录内的歌曲文件".to_string());
+        }
+        Ok(canon)
+    }
+
+    /// 删除单首本地已下载歌曲并同步更新索引
+    pub async fn delete_downloaded_track(
+        &self,
+        saved_path: &str,
+        track_id: Option<&str>,
+    ) -> Result<bool, String> {
+        let target = PathBuf::from(saved_path);
+        let removed_file = if target.exists() {
+            let safe_path = self.ensure_inside_downloads_dir(&target)?;
+            fs::remove_file(&safe_path)
+                .await
+                .map_err(|e| format!("删除本地文件失败：{e}"))?;
+            true
+        } else {
+            false
+        };
+
+        let mut list = self.load_downloads_index().await;
+        let prev_len = list.len();
+        list.retain(|item| {
+            let same_path = item.saved_path == saved_path;
+            let same_id = track_id.is_some_and(|id| item.track_id == id);
+            !same_path && !same_id
+        });
+        if list.len() != prev_len {
+            self.save_downloads_index(&list).await;
+        }
+        Ok(removed_file || list.len() != prev_len)
+    }
+
+    /// 校验并返回可被资源管理器高亮定位的安全本地路径
+    pub fn validate_reveal_path(&self, saved_path: &str) -> Result<PathBuf, String> {
+        self.ensure_inside_downloads_dir(Path::new(saved_path))
     }
 
     /// 尝试抢占某首曲目的缓存写入锁（若已在下载则返回 None，避免重复浪费带宽）
@@ -380,16 +610,16 @@ impl AudioCacheManager {
         Ok("preloaded")
     }
 
-    /// 下载歌曲到本机「我的音乐\MusicFree」目录（已命中本地热缓存时 2ms 本地秒拷，零重复云端流量！）
-    pub async fn download_track(
+    /// 下载歌曲到本机「我的音乐\MusicFree」目录（实时回调下载进度与速度，命中热缓存则 2ms 秒拷！）
+    pub async fn download_track<F>(
         &self,
-        url: &str,
-        track_id: &str,
-        title: &str,
-        artists: &str,
-        fallback_ext: &str,
-    ) -> Result<DownloadTrackResult, String> {
-        let clean_url = url.trim();
+        input: &DownloadTrackInput,
+        mut on_progress: F,
+    ) -> Result<DownloadTrackResult, String>
+    where
+        F: FnMut(TrackDownloadProgress),
+    {
+        let clean_url = input.url.trim();
         if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
             return Err("无效的歌曲下载地址".to_string());
         }
@@ -398,28 +628,66 @@ impl AudioCacheManager {
             .await
             .map_err(|e| format!("创建下载目录失败：{e}"))?;
 
-        let safe_id = sanitize_cache_id(track_id);
-        let safe_artists = sanitize_windows_filename(artists);
-        let safe_title = sanitize_windows_filename(title);
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let safe_id = sanitize_cache_id(&input.track_id);
+        let safe_artists = sanitize_windows_filename(&input.artists);
+        let safe_title = sanitize_windows_filename(&input.title);
         let cache_bin = self.bin_path(&safe_id);
 
         // 绝招联动：如果这首歌刚刚听过或预加载过，直接本地秒拷，不花云服务器 1 字节流量！
         if fs::try_exists(&cache_bin).await.unwrap_or(false) {
-            let (_, real_ext) = self.read_meta(&safe_id, fallback_ext).await;
+            let (_, real_ext) = self.read_meta(&safe_id, &input.ext).await;
             let filename = format!("{safe_artists} - {safe_title}.{real_ext}");
             let dest = self.downloads_dir.join(&filename);
             let bytes = fs::copy(&cache_bin, &dest)
                 .await
                 .map_err(|e| format!("保存歌曲文件失败：{e}"))?;
+            on_progress(TrackDownloadProgress {
+                track_id: input.track_id.clone(),
+                downloaded: bytes,
+                total: bytes,
+                percent: 100,
+                speed_bps: bytes,
+            });
+            let saved_path = dest.to_string_lossy().to_string();
+            self.record_downloaded_track(DownloadedTrackRecord {
+                track_id: input.track_id.clone(),
+                source: input.source.clone(),
+                source_id: input.source_id.clone(),
+                title: input.title.clone(),
+                artists: input.artists.clone(),
+                album: input.album.clone(),
+                duration_ms: input.duration_ms,
+                cover_url: input.cover_url.clone(),
+                quality_label: if input.quality_label.is_empty() {
+                    if real_ext == "flac" {
+                        "SQ 无损".to_string()
+                    } else {
+                        "HQ 高品".to_string()
+                    }
+                } else {
+                    input.quality_label.clone()
+                },
+                ext: real_ext.clone(),
+                filename: filename.clone(),
+                saved_path: saved_path.clone(),
+                size_bytes: bytes,
+                downloaded_at_ms: now_ms,
+            })
+            .await;
             return Ok(DownloadTrackResult {
-                saved_path: dest.to_string_lossy().to_string(),
+                saved_path,
                 filename,
                 size_bytes: bytes,
                 from_cache: true,
+                ext: real_ext,
             });
         }
 
-        // 未命中本地缓存：直接流式下载到目标音乐目录，并顺带复制一份进热缓存供后续免流量播放
+        // 未命中本地缓存：流式下载到目标音乐目录，实时上报百分比与实时网速（B/s）
         let resp = self
             .client
             .get(clean_url)
@@ -431,12 +699,13 @@ impl AudioCacheManager {
             return Err(format!("下载失败（HTTP {}）", resp.status().as_u16()));
         }
 
+        let total = resp.content_length().unwrap_or(0);
         let ctype_hdr = resp
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToString::to_string);
-        let (real_ext, ctype) = infer_ext_and_ctype(ctype_hdr.as_deref(), fallback_ext);
+        let (real_ext, ctype) = infer_ext_and_ctype(ctype_hdr.as_deref(), &input.ext);
         let filename = format!("{safe_artists} - {safe_title}.{real_ext}");
         let dest = self.downloads_dir.join(&filename);
         let tmp_dest = self.downloads_dir.join(format!("{filename}.downloading"));
@@ -445,24 +714,67 @@ impl AudioCacheManager {
             .await
             .map_err(|e| format!("创建下载文件失败：{e}"))?;
 
+        on_progress(TrackDownloadProgress {
+            track_id: input.track_id.clone(),
+            downloaded: 0,
+            total,
+            percent: 0,
+            speed_bps: 0,
+        });
+
         let mut written: u64 = 0;
+        let mut last_emit_at = Instant::now();
+        let mut last_emit_bytes: u64 = 0;
+        let mut last_percent: u8 = 0;
         let mut stream = resp.bytes_stream();
+
         while let Some(chunk_res) = stream.next().await {
             let chunk = match chunk_res {
                 Ok(c) => c,
                 Err(e) => {
+                    drop(out);
                     let _ = fs::remove_file(&tmp_dest).await;
                     return Err(format!("下载中途断开：{e}"));
                 }
             };
             if let Err(e) = out.write_all(&chunk).await {
+                drop(out);
                 let _ = fs::remove_file(&tmp_dest).await;
                 return Err(format!("写入下载文件失败：{e}"));
             }
             written = written.saturating_add(chunk.len() as u64);
+
+            let percent = written
+                .saturating_mul(100)
+                .checked_div(total)
+                .unwrap_or(0)
+                .min(100) as u8;
+            let elapsed = last_emit_at.elapsed();
+            if elapsed >= Duration::from_millis(160)
+                || (total > 0 && percent != last_percent)
+                || (total > 0 && written >= total)
+            {
+                let delta_bytes = written.saturating_sub(last_emit_bytes);
+                let speed_bps = if elapsed.as_millis() > 0 {
+                    (delta_bytes.saturating_mul(1000)) / (elapsed.as_millis() as u64)
+                } else {
+                    0
+                };
+                last_emit_at = Instant::now();
+                last_emit_bytes = written;
+                last_percent = percent;
+                on_progress(TrackDownloadProgress {
+                    track_id: input.track_id.clone(),
+                    downloaded: written,
+                    total,
+                    percent,
+                    speed_bps,
+                });
+            }
         }
 
         if written < MIN_VALID_AUDIO_BYTES {
+            drop(out);
             let _ = fs::remove_file(&tmp_dest).await;
             return Err("音频源暂不可下载，请尝试其他版本".to_string());
         }
@@ -476,6 +788,41 @@ impl AudioCacheManager {
             .await
             .map_err(|e| format!("完成保存歌曲失败：{e}"))?;
 
+        on_progress(TrackDownloadProgress {
+            track_id: input.track_id.clone(),
+            downloaded: written,
+            total: total.max(written),
+            percent: 100,
+            speed_bps: 0,
+        });
+
+        let saved_path = dest.to_string_lossy().to_string();
+        self.record_downloaded_track(DownloadedTrackRecord {
+            track_id: input.track_id.clone(),
+            source: input.source.clone(),
+            source_id: input.source_id.clone(),
+            title: input.title.clone(),
+            artists: input.artists.clone(),
+            album: input.album.clone(),
+            duration_ms: input.duration_ms,
+            cover_url: input.cover_url.clone(),
+            quality_label: if input.quality_label.is_empty() {
+                if real_ext == "flac" {
+                    "SQ 无损".to_string()
+                } else {
+                    "HQ 高品".to_string()
+                }
+            } else {
+                input.quality_label.clone()
+            },
+            ext: real_ext.clone(),
+            filename: filename.clone(),
+            saved_path: saved_path.clone(),
+            size_bytes: written,
+            downloaded_at_ms: now_ms,
+        })
+        .await;
+
         // 顺手补入本地热缓存（如果尚未被其他任务写入）
         if !fs::try_exists(&cache_bin).await.unwrap_or(false) {
             if let Some(_guard) = self.try_acquire_flight(&safe_id, false) {
@@ -488,10 +835,11 @@ impl AudioCacheManager {
         }
 
         Ok(DownloadTrackResult {
-            saved_path: dest.to_string_lossy().to_string(),
+            saved_path,
             filename,
             size_bytes: written,
             from_cache: false,
+            ext: real_ext,
         })
     }
 
@@ -815,7 +1163,36 @@ async fn handle_local_audio_proxy(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-/// 启动仅监听 `127.0.0.1:0` 的本机音频缓存代理服务，返回操作系统分配的空闲端口号
+/// 本地已下载文件离线播放查询参数（严格仅允许单层文件名，防目录穿越）
+#[derive(Debug, Deserialize)]
+struct LocalFileQuery {
+    file: String,
+}
+
+/// 从 `Music\MusicFree` 离线直播已下载歌曲（完整 Range 拖动 + 0 网络流量）
+async fn handle_local_downloaded_file(
+    State(mgr): State<AudioCacheManager>,
+    Query(q): Query<LocalFileQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let fname = q.file.trim();
+    if fname.is_empty() || fname.contains('/') || fname.contains('\\') || fname.contains("..") {
+        return (StatusCode::BAD_REQUEST, "invalid filename").into_response();
+    }
+    let path = mgr.downloads_dir.join(fname);
+    if !fs::try_exists(&path).await.unwrap_or(false) {
+        return (StatusCode::NOT_FOUND, "file not found").into_response();
+    }
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("mp3");
+    let (_, ctype) = infer_ext_and_ctype(None, ext);
+    let range_hdr = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+    serve_cached_file(&path, &ctype, range_hdr.as_deref()).await
+}
+
+/// 启动仅监听 `127.0.0.1:0` 的本机音频缓存与离线下载播放代理，返回操作系统分配的空闲端口号
 pub async fn spawn_local_audio_proxy(manager: AudioCacheManager) -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -827,6 +1204,7 @@ pub async fn spawn_local_audio_proxy(manager: AudioCacheManager) -> Result<u16, 
 
     let app = Router::new()
         .route("/audio", get(handle_local_audio_proxy))
+        .route("/local-download", get(handle_local_downloaded_file))
         .with_state(manager);
 
     tokio::spawn(async move {

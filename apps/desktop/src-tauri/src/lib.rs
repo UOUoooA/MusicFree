@@ -15,7 +15,10 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use audio_cache::{AudioCacheManager, AudioCacheStats, DownloadTrackResult};
+use audio_cache::{
+    AudioCacheManager, AudioCacheStats, DownloadTrackInput, DownloadTrackResult,
+    DownloadedTrackRecord,
+};
 use futures::StreamExt;
 use reqwest::Client;
 use serde::Serialize;
@@ -72,20 +75,63 @@ async fn preload_audio_track(
     Ok(status.to_string())
 }
 
-/// 下载单曲到用户本机「我的音乐\MusicFree」目录（已缓存曲目 2ms 本地秒拷零云端流量）
+/// 下载单曲到用户本机「我的音乐\MusicFree」目录（实时向前端推送下载百分比与网速，命中热缓存则 2ms 秒拷）
 #[tauri::command]
 async fn download_track_to_disk(
+    app: AppHandle,
     state: State<'_, DesktopNativeState>,
-    url: String,
-    track_id: String,
-    title: String,
-    artists: String,
-    ext: String,
+    input: DownloadTrackInput,
 ) -> Result<DownloadTrackResult, String> {
     state
         .cache
-        .download_track(&url, &track_id, &title, &artists, &ext)
+        .download_track(&input, |progress| {
+            let _ = app.emit("track-download-progress", progress);
+        })
         .await
+}
+
+/// 列出所有已下载到本地的歌曲清单（自动核验文件仍存在并兼容扫描目录存量音频）
+#[tauri::command]
+async fn list_downloaded_tracks(
+    state: State<'_, DesktopNativeState>,
+) -> Result<Vec<DownloadedTrackRecord>, String> {
+    Ok(state.cache.list_downloaded_tracks().await)
+}
+
+/// 删除单首本地已下载歌曲文件并清理索引
+#[tauri::command]
+async fn delete_downloaded_track(
+    state: State<'_, DesktopNativeState>,
+    saved_path: String,
+    track_id: Option<String>,
+) -> Result<bool, String> {
+    state
+        .cache
+        .delete_downloaded_track(&saved_path, track_id.as_deref())
+        .await
+}
+
+/// 在系统资源管理器中打开并高亮选中某首已下载歌曲文件
+#[tauri::command]
+fn reveal_downloaded_file(
+    state: State<'_, DesktopNativeState>,
+    saved_path: String,
+) -> Result<(), String> {
+    let safe = state.cache.validate_reveal_path(&saved_path)?;
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(format!("/select,{}", safe.to_string_lossy()))
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败：{e}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(parent) = safe.parent() {
+            let _ = Command::new("open").arg(parent).spawn();
+        }
+    }
+    Ok(())
 }
 
 /// 查询当前本地音频热缓存文件数量与磁盘占用
@@ -289,6 +335,9 @@ pub fn run() {
             get_local_audio_proxy_port,
             preload_audio_track,
             download_track_to_disk,
+            list_downloaded_tracks,
+            delete_downloaded_track,
+            reveal_downloaded_file,
             get_audio_cache_stats,
             clear_audio_cache,
             open_downloads_folder,

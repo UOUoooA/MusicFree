@@ -54,6 +54,7 @@ import { ArtistLinks } from './components/ArtistLinks';
 import { ArtistView } from './components/ArtistView';
 import { AuthModal } from './components/AuthModal';
 import { DiscoverView } from './components/DiscoverView';
+import { DownloadsView, type ActiveDownloadTask } from './components/DownloadsView';
 import { DownloadTrackButton } from './components/DownloadTrackButton';
 import { HistoryView } from './components/HistoryView';
 import { PlaylistView } from './components/PlaylistView';
@@ -90,17 +91,22 @@ import {
 } from './lib/version';
 import {
   clearAudioCache,
+  deleteDownloadedTrack,
   downloadTrackToLocal,
   getAudioCacheStats,
   initLocalAudioProxy,
+  listDownloadedTracks,
+  listenTrackDownloadProgress,
   openDownloadsFolder,
   preloadTrackToLocalCache,
   resolvePlayableAudioUrl,
+  revealDownloadedFile,
   type AudioCacheStats,
+  type DownloadedTrackRecord,
 } from './lib/audioEngine';
 
-/** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页） */
-type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
+/** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页与下载管理） */
+type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'downloads' | 'ai' | 'backend';
 
 /** 播放器循环与随机模式 */
 type PlayMode = 'loop' | 'single' | 'shuffle';
@@ -192,10 +198,28 @@ export default function App() {
   const [relFile, setRelFile] = useState<File | null>(null);
   const [relUploading, setRelUploading] = useState(false);
 
-  // 本地音频热缓存统计与单曲下载状态
+  // 本地音频热缓存统计与下载管理状态（持久化已下载曲库 + 实时正在下载队列）
   const [cacheStats, setCacheStats] = useState<AudioCacheStats | null>(null);
-  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
-  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(() => new Set());
+  const [downloadedTracks, setDownloadedTracks] = useState<DownloadedTrackRecord[]>([]);
+  const [downloadTasks, setDownloadTasks] = useState<ActiveDownloadTask[]>([]);
+  const [downloadsSubTabHint, setDownloadsSubTabHint] = useState<'done' | 'active' | undefined>(undefined);
+
+  const downloadingIds = useMemo(
+    () => new Set(downloadTasks.filter((t) => t.status === 'downloading').map((t) => t.track.id)),
+    [downloadTasks],
+  );
+  const downloadedIds = useMemo(
+    () => new Set(downloadedTracks.map((d) => d.track_id)),
+    [downloadedTracks],
+  );
+  const downloadedFilenameById = useMemo(
+    () => new Map(downloadedTracks.map((d) => [d.track_id, d.filename])),
+    [downloadedTracks],
+  );
+  const runningDownloads = useMemo(
+    () => downloadTasks.filter((t) => t.status === 'downloading'),
+    [downloadTasks],
+  );
 
   // 播放器状态、播放模式与右侧播放队列抽屉
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -369,6 +393,12 @@ export default function App() {
     }
   };
 
+  /** 刷新本地已下载歌曲列表与磁盘目录信息 */
+  const refreshDownloadedTracks = useCallback(async () => {
+    const list = await listDownloadedTracks();
+    setDownloadedTracks(list);
+  }, []);
+
   /** 启动时恢复登录态、加载发现页三层唱片画廊、读取真实版本号并静默检查更新 */
   useEffect(() => {
     setOnAuthExpired(() => {
@@ -392,11 +422,32 @@ export default function App() {
 
     refreshSystem();
     loadDiscover(0, 0);
-    // 初始化本机 127.0.0.1 音频热缓存代理与磁盘缓存统计（桌面端自动生效）
+    // 初始化本机 127.0.0.1 音频热缓存代理、已下载曲库索引与磁盘缓存统计
     initLocalAudioProxy().then(() => {
       getAudioCacheStats().then((st) => {
         if (st) setCacheStats(st);
       });
+      refreshDownloadedTracks();
+    });
+
+    // 订阅 Tauri 原生单曲下载实时进度事件（驱动左侧导航徽标与「下载管理 -> 正在下载」进度条）
+    let unlistenDownloadProgress: (() => void) | null = null;
+    listenTrackDownloadProgress((ev) => {
+      setDownloadTasks((prev) =>
+        prev.map((task) =>
+          task.track.id === ev.track_id && task.status === 'downloading'
+            ? {
+                ...task,
+                downloaded: ev.downloaded,
+                total: ev.total,
+                percent: ev.percent,
+                speedBps: ev.speed_bps,
+              }
+            : task,
+        ),
+      );
+    }).then((fn) => {
+      unlistenDownloadProgress = fn;
     });
 
     // 读取 Tauri 内置版本号并在 2.5 秒后静默检查云端是否有新版本
@@ -423,6 +474,7 @@ export default function App() {
     return () => {
       clearInterval(timer);
       if (updateTimer) clearTimeout(updateTimer);
+      if (unlistenDownloadProgress) unlistenDownloadProgress();
       setOnAuthExpired(null);
     };
     // 仅在应用首次挂载时初始化
@@ -674,7 +726,9 @@ export default function App() {
 
     const audio = audioRef.current;
     if (audio) {
-      audio.src = resolvePlayableAudioUrl(target);
+      // 若曲目已下载到本机音乐目录，直接走本地文件 0 流量离线播放；否则走热缓存代理
+      const localFilename = downloadedFilenameById.get(target.id);
+      audio.src = resolvePlayableAudioUrl(target, localFilename);
       audio.play().catch(() => {
         setBuffering(false);
       });
@@ -862,14 +916,33 @@ export default function App() {
   const userInitial = user ? (user.nickname || user.username).slice(0, 1).toUpperCase() : '';
   const favTotalDur = formatTotalDuration(favoriteTracks);
 
-  /** 一键下载单曲到本机「我的音乐\MusicFree」目录（命中热缓存则 2ms 秒拷，不花云端重复流量） */
+  /** 一键下载单曲到本机「我的音乐\MusicFree」目录（实时进度同步至左侧「下载管理」） */
   const handleDownloadTrack = useCallback(
     async (track: Track) => {
-      if (downloadingIds.has(track.id)) return;
-      setDownloadingIds((prev) => new Set(prev).add(track.id));
+      if (downloadingIds.has(track.id)) {
+        setLyricsOpen(false);
+        setDownloadsSubTabHint('active');
+        setTab('downloads');
+        return;
+      }
+
+      // 将任务压入「正在下载」列表顶部（若此前失败重试则原地重置为下载中）
+      setDownloadTasks((prev) => [
+        {
+          track,
+          status: 'downloading',
+          downloaded: 0,
+          total: 0,
+          percent: 0,
+          speedBps: 0,
+        },
+        ...prev.filter((t) => t.track.id !== track.id),
+      ]);
+
       try {
         const res = await downloadTrackToLocal(track);
-        setDownloadedIds((prev) => new Set(prev).add(track.id));
+        setDownloadTasks((prev) => prev.filter((t) => t.track.id !== track.id));
+        await refreshDownloadedTracks();
         getAudioCacheStats().then((st) => {
           if (st) setCacheStats(st);
         });
@@ -882,17 +955,50 @@ export default function App() {
         }
       } catch (err) {
         const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '下载失败，请稍后重试';
-        showToast(msg);
-      } finally {
-        setDownloadingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(track.id);
-          return next;
-        });
+        setDownloadTasks((prev) =>
+          prev.map((t) =>
+            t.track.id === track.id
+              ? { ...t, status: 'error', speedBps: 0, error: msg }
+              : t,
+          ),
+        );
+        showToast(`《${track.title}》下载失败，可在「下载管理」一键重试`);
       }
     },
-    [downloadingIds, showToast],
+    [downloadingIds, refreshDownloadedTracks, showToast],
   );
+
+  /** 在资源管理器中定位高亮某首已下载的歌曲文件 */
+  const handleRevealDownloadedFile = useCallback(
+    async (rec: DownloadedTrackRecord) => {
+      try {
+        await revealDownloadedFile(rec.saved_path);
+      } catch (err) {
+        showToast(typeof err === 'string' ? err : '文件不存在或已被移走');
+        refreshDownloadedTracks();
+      }
+    },
+    [refreshDownloadedTracks, showToast],
+  );
+
+  /** 删除单首本地已下载歌曲并刷新列表 */
+  const handleDeleteDownloadedTrack = useCallback(
+    async (rec: DownloadedTrackRecord) => {
+      try {
+        await deleteDownloadedTrack(rec.saved_path, rec.track_id);
+        await refreshDownloadedTracks();
+        showToast(`已从本地移除：${rec.title}`);
+      } catch (err) {
+        showToast(typeof err === 'string' ? err : '删除本地文件失败');
+      }
+    },
+    [refreshDownloadedTracks, showToast],
+  );
+
+  /** 从「正在下载」列表移除某条失败任务 */
+  const handleDismissDownloadTask = useCallback((trackId: string) => {
+    setDownloadTasks((prev) => prev.filter((t) => t.track.id !== trackId));
+  }, []);
 
   /** 打开本机歌曲下载目录（%USERPROFILE%\Music\MusicFree） */
   const handleOpenDownloadsFolder = async () => {
@@ -1144,6 +1250,28 @@ export default function App() {
               >
                 <Clock3 size={18} strokeWidth={1.9} />
                 <span>最近播放</span>
+              </button>
+              <button
+                className={`rail-btn ${tab === 'downloads' ? 'active' : ''}`}
+                onClick={() => {
+                  setLyricsOpen(false);
+                  setDownloadsSubTabHint(downloadTasks.length > 0 ? 'active' : 'done');
+                  setTab('downloads');
+                }}
+              >
+                <Download size={18} strokeWidth={1.9} />
+                <span>下载管理</span>
+                {runningDownloads.length > 0 ? (
+                  <span className="rail-pill downloading">
+                    {runningDownloads.length === 1 && runningDownloads[0].total > 0
+                      ? `${runningDownloads[0].percent}%`
+                      : `下载 ${runningDownloads.length}`}
+                  </span>
+                ) : downloadTasks.length > 0 ? (
+                  <span className="rail-pill err">{downloadTasks.length}</span>
+                ) : downloadedTracks.length > 0 ? (
+                  <span className="rail-pill">{downloadedTracks.length}</span>
+                ) : null}
               </button>
             </nav>
 
@@ -1759,6 +1887,25 @@ export default function App() {
                 onOpenArtist={openArtistByName}
                 onDownloadTrack={handleDownloadTrack}
                 onOpenAuth={() => setAuthOpen(true)}
+              />
+            )}
+
+            {tab === 'downloads' && (
+              <DownloadsView
+                downloadedTracks={downloadedTracks}
+                activeTasks={downloadTasks}
+                downloadsDir={cacheStats?.downloads_dir || ''}
+                initialSubTab={downloadsSubTabHint}
+                currentTrackId={currentTrack?.id}
+                playing={playing}
+                onPlayList={playTrackList}
+                onOpenArtist={openArtistByName}
+                onOpenDownloadsFolder={handleOpenDownloadsFolder}
+                onRevealFile={handleRevealDownloadedFile}
+                onDeleteDownloaded={handleDeleteDownloadedTrack}
+                onRetryTask={handleDownloadTrack}
+                onDismissTask={handleDismissDownloadTask}
+                onRefreshList={refreshDownloadedTracks}
               />
             )}
 

@@ -27,8 +27,7 @@ export function DownloadTrackButton({
     <button
       type="button"
       className={`icon-btn ${downloaded ? 'downloaded-btn' : ''}`}
-      disabled={downloading}
-      title={downloading ? '正在下载到本地…' : downloaded ? '已下载到我的音乐，点击重新保存' : '下载到本地'}
+      title={downloading ? '正在下载中，点击查看实时进度' : downloaded ? '已下载到本机，点击重新保存' : '下载到本地'}
       onClick={(e) => {
         e.stopPropagation();
         onDownload(track);

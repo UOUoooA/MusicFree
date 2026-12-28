@@ -3709,3 +3709,237 @@ body,
 .release-force-check input {
   accent-color: var(--ink-primary);
 }
+
+/* ================= 16. 网易云风格下载管理页面（DownloadsView） ================= */
+.rail-pill.downloading {
+  background: rgba(244, 244, 246, 0.16);
+  color: #ffffff;
+  font-weight: 600;
+}
+.rail-pill.err {
+  background: var(--rose-soft);
+  color: #fda4af;
+}
+
+.downloads-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.dl-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.dl-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dl-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.dl-dir-text {
+  max-width: 420px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.dl-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.dl-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  box-shadow: 0 0 8px rgba(244, 244, 246, 0.7);
+  animation: dlPulse 1.35s ease-in-out infinite;
+}
+@keyframes dlPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+
+.dl-track-grid {
+  grid-template-columns: 44px minmax(0, 1fr) 150px 96px 76px;
+}
+
+.dl-size-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.dl-ext-badge {
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hi);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.03em;
+}
+
+.dl-del-btn:hover {
+  color: #fda4af !important;
+  background: var(--rose-soft) !important;
+}
+
+/* 正在下载任务卡片列表 */
+.dl-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dl-task-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.dl-task-card:hover {
+  border-color: var(--border-hi);
+  background: var(--surface-2);
+}
+.dl-task-card.is-error {
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.dl-task-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+}
+.dl-task-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dl-task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dl-task-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dl-task-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dl-task-artist {
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.dl-progress-rail {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  position: relative;
+}
+
+.dl-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  transition: width 0.18s linear;
+}
+.dl-progress-fill.indeterminate {
+  width: 34%;
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: dlIndeterminate 1.25s ease-in-out infinite;
+}
+@keyframes dlIndeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
+
+.dl-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.dl-speed-text {
+  color: var(--text);
+  font-weight: 560;
+}
+
+.dl-task-error-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #fda4af;
+}
+
+.dl-task-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dl-pct-badge {
+  min-width: 52px;
+  text-align: right;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
