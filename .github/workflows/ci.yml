@@ -1,3 +1,10 @@
+# =============================================================================
+# MusicFree CI 质量门禁流水线（持续集成）
+# 每次推送或发起 PR 到 main / dev 自动运行：
+#   1. Rust 代码格式（rustfmt）、零警告静态检查（clippy -D warnings）与全量单元/集成测试；
+#   2. 桌面端前端 TypeScript 严格类型校验与 Vite 生产构建。
+# =============================================================================
+
 name: MusicFree CI
 
 on:
@@ -11,7 +18,7 @@ env:
 
 jobs:
   rust-check:
-    name: Rust 格式、静态检查与测试
+    name: Rust 格式、静态检查与全量测试
     runs-on: ubuntu-latest
     steps:
       - name: 拉取代码
@@ -31,7 +38,7 @@ jobs:
       - name: 后端与核心库静态检查（clippy，零警告门禁）
         run: cargo clippy -p musicfree-types -p musicfree-core -p musicfree-server --all-targets -- -D warnings
 
-      - name: 运行后端单元测试
+      - name: 运行后端全量单元与集成测试
         run: cargo test -p musicfree-types -p musicfree-core -p musicfree-server
 
   desktop-frontend:
@@ -44,7 +51,7 @@ jobs:
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11
 
       - name: 安装 Node.js 22
         uses: actions/setup-node@v4

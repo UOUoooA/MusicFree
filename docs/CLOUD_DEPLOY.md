@@ -104,7 +104,33 @@ grep POSTGRES_PASSWORD /opt/musicfree/deploy/.env
 
 ---
 
-## 日常一键更新与备份速查
+## 第五步：开启全自动 CD 流水线（以后 `git push` 自动上线，不用开 SSH！）
+
+本项目已内置三阶段企业级 CI/CD 流水线（`.github/workflows/publish-server.yml`）：
+`自动测试门禁` -> `云端编译并推送 Docker 镜像` -> `自动 SSH 热更新阿里云 + 健康验收 + 失败自动回滚`。
+
+只需在首次配一次专用的免密部署 SSH 密钥（约 1 分钟）：
+
+### 1. 在阿里云服务器生成一对专用部署密钥
+```bash
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/musicfree_deploy -N ""
+cat ~/.ssh/musicfree_deploy.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+cat ~/.ssh/musicfree_deploy
+```
+把最后一条 `cat ~/.ssh/musicfree_deploy` 输出的完整私钥（从 `-----BEGIN OPENSSH PRIVATE KEY-----` 到 `-----END OPENSSH PRIVATE KEY-----`）复制下来。
+
+### 2. 在 GitHub 仓库填入 3 个 Secrets
+打开你的 GitHub 仓库 -> **Settings -> Secrets and variables -> Actions -> New repository secret**，依次添加：
+- `ALIYUN_HOST`：`47.108.146.92`
+- `ALIYUN_USER`：`root`
+- `ALIYUN_SSH_KEY`：粘贴刚才复制的完整部署私钥
+
+配置完成后，以后只要本地 `git push`，GitHub Actions 就会自动完成测试、打包镜像、更新阿里云、验证 PostgreSQL/Redis 存活，并自动清理旧镜像！
+
+---
+
+## 日常运维与备份速查
 
 ```bash
 # 代码发新版后，在服务器上 5 秒更新后端镜像：

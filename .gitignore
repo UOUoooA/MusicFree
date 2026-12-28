@@ -1,6 +1,7 @@
-# Rust 编译产物
+# Rust 编译产物与本机专属 Cargo 镜像/路径配置（禁止提交 Windows D 盘路径污染 Linux CI）
 /target
 **/target
+.cargo/config.toml
 
 # Node & 前端产物
 node_modules/

@@ -1,12 +1,15 @@
 # =============================================================================
-# MusicFree 后端生产镜像自动构建与发布工作流（GitHub Container Registry）
-# 价值：
-#   - 2核2G 云服务器无需本地编译 Rust，由 GitHub 免费云端算力编译为 ~90MB 极简容器镜像；
-#   - 每次推送到 main 或 dev 分支（或手动点击 Run workflow）自动发布最新 linux/amd64 镜像；
-#   - 服务器端只需 `docker compose pull && docker compose up -d` 即可 5 秒零停机更新！
+# MusicFree 生产级全自动 CI/CD 流水线（测试 -> 构建镜像 -> 自动发布阿里云 -> 健康验收/自动回滚）
+# 触发时机：
+#   - 推送后端、核心引擎、容器或部署配置变更到 main / dev 分支；
+#   - 或在 GitHub Actions 页面手动点击 Run workflow 随时发布。
+# 安全设计：
+#   - 仅使用专用 Ed25519 SSH 部署私钥（存在 GitHub Secrets），不保存 root 密码；
+#   - 升级时仅重启 server 容器（--no-deps），PostgreSQL 16 与 Redis 7 零中断；
+#   - 发布后自动探活 `/api/v1/health` 确认 postgres + redis 正常，若失败自动回滚到上一版镜像！
 # =============================================================================
 
-name: Publish Server Docker Image
+name: Build & Deploy Server (CD)
 
 on:
   push:
@@ -16,9 +19,15 @@ on:
       - "Cargo.lock"
       - "crates/**"
       - "apps/server/**"
+      - "deploy/docker-compose.yml"
       - ".dockerignore"
       - ".github/workflows/publish-server.yml"
   workflow_dispatch:
+
+# 同一分支连续推送时自动排队，防止两次部署并发抢写同一台阿里云服务器
+concurrency:
+  group: musicfree-server-cd-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -29,24 +38,48 @@ env:
   IMAGE_NAME: ${{ github.repository_owner }}/musicfree-server
 
 jobs:
-  build-and-push:
-    name: 构建并推送 musicfree-server 生产镜像
+  verify:
+    name: 1. 发布前测试门禁（零警告 + 全量测试）
     runs-on: ubuntu-latest
     steps:
-      - name: 拉取代码仓库
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo 构建产物
+        uses: Swatinem/rust-cache@v2
+
+      - name: 格式与 Clippy 零警告检查
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy -p musicfree-types -p musicfree-core -p musicfree-server --all-targets -- -D warnings
+
+      - name: 运行全部后端自动化测试
+        run: cargo test -p musicfree-types -p musicfree-core -p musicfree-server
+
+  build-and-push:
+    name: 2. 构建并推送生产 Docker 镜像
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
         uses: actions/checkout@v4
 
       - name: 初始化 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: 登录 GitHub Container Registry（使用内置 GITHUB_TOKEN）
+      - name: 登录 GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 生成规范化镜像标签（小写仓库名 + latest + 短 SHA）
+      - name: 生成规范化镜像标签（latest + 短 SHA）
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -55,7 +88,7 @@ jobs:
             type=raw,value=latest
             type=sha,prefix=sha-
 
-      - name: 多阶段编译并推送生产镜像（开启 GitHub Actions 层缓存）
+      - name: 多阶段编译并推送 linux/amd64 镜像
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -66,3 +99,78 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy-aliyun:
+    name: 3. 自动发布到阿里云并健康验收
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    env:
+      ALIYUN_HOST: ${{ secrets.ALIYUN_HOST }}
+      ALIYUN_USER: ${{ secrets.ALIYUN_USER }}
+      ALIYUN_SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+      DEPLOY_BRANCH: ${{ github.ref_name }}
+    steps:
+      - name: 检查是否已配置阿里云免密部署 Secrets
+        id: check-secrets
+        run: |
+          if [ -z "$ALIYUN_HOST" ] || [ -z "$ALIYUN_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ 尚未配置 ALIYUN_HOST / ALIYUN_SSH_KEY Secrets，跳过自动部署阶段（镜像已成功推送到 GHCR）。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 通过 SSH 自动热更新阿里云并执行健康检查（异常自动回滚）
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          SSH_USER="${ALIYUN_USER:-root}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$ALIYUN_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$ALIYUN_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=15 "${SSH_USER}@${ALIYUN_HOST}" "DEPLOY_BRANCH='${DEPLOY_BRANCH}' bash -s" <<'REMOTE_EOF'
+            set -euo pipefail
+            cd /opt/musicfree
+
+            echo "==> [1/4] 记录当前线上运行镜像 ID（用于异常自动回滚）"
+            PREV_IMAGE_ID="$(docker inspect --format='{{.Image}}' musicfree-server 2>/dev/null || true)"
+            echo "当前镜像: ${PREV_IMAGE_ID:-无}"
+
+            echo "==> [2/4] 同步最新编排配置（分支: ${DEPLOY_BRANCH}）"
+            git fetch origin "${DEPLOY_BRANCH}" --depth=1 || true
+            git checkout -B "${DEPLOY_BRANCH}" "origin/${DEPLOY_BRANCH}" || true
+
+            echo "==> [3/4] 拉取最新后端镜像并无中断热更新 server 容器"
+            docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull server
+            docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-deps server
+
+            echo "==> [4/4] 轮询验收健康检查（验证 PostgreSQL + Redis + HTTP 200）"
+            HEALTHY=0
+            for i in $(seq 1 15); do
+              RESP="$(curl -fsS --max-time 3 http://127.0.0.1:3080/api/v1/health 2>/dev/null || true)"
+              if echo "$RESP" | grep -q '"code":0' && echo "$RESP" | grep -q '"db_driver":"postgres"' && echo "$RESP" | grep -q '"cache_backend":"redis"'; then
+                echo "✅ 发布验收通过：$RESP"
+                HEALTHY=1
+                break
+              fi
+              echo "等待服务就绪 (${i}/15)..."
+              sleep 2
+            done
+
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "❌ 新版本健康检查失败，最近 50 行容器日志如下："
+              docker logs --tail 50 musicfree-server || true
+              if [ -n "$PREV_IMAGE_ID" ]; then
+                echo "⏪ 正在自动回滚到上一可用镜像: $PREV_IMAGE_ID"
+                MUSICFREE_IMAGE="$PREV_IMAGE_ID" docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-deps server || true
+              fi
+              exit 1
+            fi
+
+            echo "🧹 清理悬空旧镜像释放磁盘空间"
+            docker image prune -f >/dev/null || true
+            echo "🎉 全自动发布圆满完成！"
+          REMOTE_EOF
