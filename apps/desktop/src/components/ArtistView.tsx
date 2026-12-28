@@ -28,6 +28,7 @@ import {
 } from '../lib/api';
 import { formatMs } from '../lib/lrc';
 import { ArtistLinks } from './ArtistLinks';
+import { DownloadTrackButton } from './DownloadTrackButton';
 
 type ArtistSubTab = 'songs' | 'albums' | 'bio';
 
@@ -38,9 +39,12 @@ interface ArtistViewProps {
   currentTrackId?: string;
   playing: boolean;
   favIdSet: Set<string>;
+  downloadingIds: Set<string>;
+  downloadedIds: Set<string>;
   onPlayList: (tracks: Track[], index: number) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddMenu: (e: React.MouseEvent, track: Track) => void;
+  onDownloadTrack: (track: Track) => void;
   onOpenArtist: (name: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -58,9 +62,12 @@ export function ArtistView({
   currentTrackId,
   playing,
   favIdSet,
+  downloadingIds,
+  downloadedIds,
   onPlayList,
   onToggleFavorite,
   onOpenAddMenu,
+  onDownloadTrack,
   onOpenArtist,
   onNotify,
 }: ArtistViewProps) {
@@ -270,6 +277,12 @@ export function ArtistView({
                         <div className="t-album">{t.album || '—'}</div>
 
                         <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                          <DownloadTrackButton
+                            track={t}
+                            downloading={downloadingIds.has(t.id)}
+                            downloaded={downloadedIds.has(t.id)}
+                            onDownload={onDownloadTrack}
+                          />
                           <button
                             className="icon-btn"
                             title="加入歌单"
@@ -409,6 +422,12 @@ export function ArtistView({
                         </div>
                         <div className="t-album">{t.album || activeAlbum.name}</div>
                         <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                          <DownloadTrackButton
+                            track={t}
+                            downloading={downloadingIds.has(t.id)}
+                            downloaded={downloadedIds.has(t.id)}
+                            onDownload={onDownloadTrack}
+                          />
                           <button
                             className="icon-btn"
                             title="加入歌单"

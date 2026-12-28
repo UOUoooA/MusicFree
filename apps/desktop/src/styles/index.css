@@ -1178,10 +1178,10 @@ body,
   flex-direction: column;
 }
 
-/* 极简舒眼 5 列网格：序号 / 标题(含封面与内联音质标) / 专辑 / 操作 / 时长 */
+/* 极简舒眼 5 列网格：序号 / 标题(含封面与内联音质标) / 专辑 / 操作(下载+歌单+红心) / 时长 */
 .track-header {
   display: grid;
-  grid-template-columns: 44px minmax(260px, 2.2fr) minmax(160px, 1.1fr) 92px 76px;
+  grid-template-columns: 44px minmax(260px, 2.2fr) minmax(160px, 1.1fr) 124px 76px;
   align-items: center;
   gap: 16px;
   padding: 4px 14px 12px;
@@ -1201,7 +1201,7 @@ body,
 .track-card {
   position: relative;
   display: grid;
-  grid-template-columns: 44px minmax(260px, 2.2fr) minmax(160px, 1.1fr) 92px 76px;
+  grid-template-columns: 44px minmax(260px, 2.2fr) minmax(160px, 1.1fr) 124px 76px;
   align-items: center;
   gap: 16px;
   padding: 10px 14px;
@@ -1366,6 +1366,9 @@ body,
 }
 .icon-btn.faved {
   color: var(--rose);
+}
+.icon-btn.downloaded-btn {
+  color: #4ade80;
 }
 .icon-btn.active-btn {
   background: rgba(255, 255, 255, 0.12);

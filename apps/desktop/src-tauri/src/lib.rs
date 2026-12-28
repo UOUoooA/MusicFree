@@ -1,24 +1,34 @@
 // =============================================================================
 // MusicFree Tauri 2 桌面端原生外壳入口
 // 职责：
-//   - 提供窗口基础能力与版本号读取（get_app_version）；
-//   - 提供原生一键高速下载、SHA-256 完整性校验与自动拉起 NSIS 覆盖安装命令
-//     （download_and_install_update），实时向前端推送下载进度百分比；
-//   - 所有音乐检索、数据库、AI 与版本分发均解耦在独立云端后端服务中。
+//   - 启动本机 127.0.0.1 音频热缓存代理服务（边播边缓、单曲循环 0 流量、Range 瞬拖）；
+//   - 暴露下一首静默预加载、无损歌曲一键下载、打开下载目录、缓存统计与清理原生命令；
+//   - 提供自托管客户端版本读取与 SHA-256 校验一键覆盖安装更新命令。
 // =============================================================================
+
+mod audio_cache;
 
 use std::fs;
 use std::io::Write;
 use std::process::Command;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use audio_cache::{AudioCacheManager, AudioCacheStats, DownloadTrackResult};
 use futures::StreamExt;
 use reqwest::Client;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 
-/// 推送给前端的实时下载进度事件载体
+/// 桌面端原生运行时共享状态（由 Tauri 托管生命周期）
+struct DesktopNativeState {
+    cache: AudioCacheManager,
+    proxy_port: Arc<AtomicU16>,
+}
+
+/// 推送给前端的实时更新包下载进度载体
 #[derive(Debug, Clone, Serialize)]
 struct UpdateProgressPayload {
     downloaded: u64,
@@ -42,6 +52,85 @@ fn get_runtime_info() -> serde_json::Value {
 #[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// 返回本机回环音频热缓存代理端口（未就绪时返回 0，前端平滑回退直连云端）
+#[tauri::command]
+fn get_local_audio_proxy_port(state: State<'_, DesktopNativeState>) -> u16 {
+    state.proxy_port.load(Ordering::Relaxed)
+}
+
+/// 后台静默预加载下一首曲目到本地磁盘热缓存（实现 0ms 切歌与零重复云端流量）
+#[tauri::command]
+async fn preload_audio_track(
+    state: State<'_, DesktopNativeState>,
+    url: String,
+    track_id: String,
+    ext: String,
+) -> Result<String, String> {
+    let status = state.cache.preload_track(&url, &track_id, &ext).await?;
+    Ok(status.to_string())
+}
+
+/// 下载单曲到用户本机「我的音乐\MusicFree」目录（已缓存曲目 2ms 本地秒拷零云端流量）
+#[tauri::command]
+async fn download_track_to_disk(
+    state: State<'_, DesktopNativeState>,
+    url: String,
+    track_id: String,
+    title: String,
+    artists: String,
+    ext: String,
+) -> Result<DownloadTrackResult, String> {
+    state
+        .cache
+        .download_track(&url, &track_id, &title, &artists, &ext)
+        .await
+}
+
+/// 查询当前本地音频热缓存文件数量与磁盘占用
+#[tauri::command]
+async fn get_audio_cache_stats(
+    state: State<'_, DesktopNativeState>,
+) -> Result<AudioCacheStats, String> {
+    Ok(state.cache.get_stats().await)
+}
+
+/// 一键清理本地音频热缓存（不影响已下载到「我的音乐\MusicFree」的歌曲）
+#[tauri::command]
+async fn clear_audio_cache(state: State<'_, DesktopNativeState>) -> Result<u64, String> {
+    Ok(state.cache.clear_cache().await)
+}
+
+/// 在系统文件资源管理器中打开歌曲下载目录（`%USERPROFILE%\Music\MusicFree`）
+#[tauri::command]
+fn open_downloads_folder(state: State<'_, DesktopNativeState>) -> Result<String, String> {
+    let dir = &state.cache.downloads_dir;
+    fs::create_dir_all(dir).map_err(|e| format!("创建下载目录失败：{e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败：{e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败：{e}"))?;
+    }
+
+    Ok(dir.to_string_lossy().to_string())
 }
 
 /// 严格校验更新安装包文件名，防止目录穿越或非法可执行文件名
@@ -136,10 +225,8 @@ async fn download_and_install_update(
     out_file
         .flush()
         .map_err(|e| format!("刷新安装包文件失败：{e}"))?;
-    // 显式释放 Windows 文件句柄，避免拉起安装程序时发生文件占用锁
     drop(out_file);
 
-    // 校验 SHA-256 摘要，彻底防止网络截断或损坏的安装包被运行
     if let Some(expected) = expected_sha256
         .as_deref()
         .map(str::trim)
@@ -161,12 +248,10 @@ async fn download_and_install_update(
         },
     );
 
-    // 拉起新版 Windows 安装程序
     Command::new(&dest_path)
         .spawn()
         .map_err(|e| format!("启动安装程序失败：{e}"))?;
 
-    // 短暂延迟后优雅退出当前旧版本，确保安装程序顺畅覆盖程序文件
     let app_handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(450));
@@ -176,14 +261,35 @@ async fn download_and_install_update(
     Ok(())
 }
 
-/// 启动 Tauri 2 桌面应用并注册全部原生命令处理器
+/// 启动 Tauri 2 桌面应用、挂载本机音频热缓存代理并注册全部原生命令处理器
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(clippy::expect_used)] // 桌面主循环启动失败属于不可恢复错误
 pub fn run() {
+    let cache = AudioCacheManager::new();
+    let proxy_port = Arc::new(AtomicU16::new(0));
+    let cache_for_setup = cache.clone();
+    let port_for_setup = proxy_port.clone();
+
     tauri::Builder::default()
+        .manage(DesktopNativeState { cache, proxy_port })
+        .setup(move |_app| {
+            // 在 Tauri 内置 Tokio 运行时上异步拉起 127.0.0.1 音频热缓存代理
+            tauri::async_runtime::spawn(async move {
+                if let Ok(port) = audio_cache::spawn_local_audio_proxy(cache_for_setup).await {
+                    port_for_setup.store(port, Ordering::Relaxed);
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
             get_app_version,
+            get_local_audio_proxy_port,
+            preload_audio_track,
+            download_track_to_disk,
+            get_audio_cache_stats,
+            clear_audio_cache,
+            open_downloads_folder,
             download_and_install_update
         ])
         .run(tauri::generate_context!())

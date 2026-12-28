@@ -20,12 +20,16 @@ import {
 } from '../lib/api';
 import { formatMs } from '../lib/lrc';
 import { ArtistLinks } from './ArtistLinks';
+import { DownloadTrackButton } from './DownloadTrackButton';
 
 interface HistoryViewProps {
   user: UserProfile | null;
   refreshTick: number;
+  downloadingIds: Set<string>;
+  downloadedIds: Set<string>;
   onPlayList: (tracks: Track[], index: number) => void;
   onOpenArtist: (name: string) => void;
+  onDownloadTrack: (track: Track) => void;
   onOpenAuth: () => void;
 }
 
@@ -47,8 +51,11 @@ function formatRelativeTime(iso: string): string {
 export function HistoryView({
   user,
   refreshTick,
+  downloadingIds,
+  downloadedIds,
   onPlayList,
   onOpenArtist,
+  onDownloadTrack,
   onOpenAuth,
 }: HistoryViewProps) {
   const [stats, setStats] = useState<ListeningStats | null>(null);
@@ -215,7 +222,14 @@ export function HistoryView({
                   </div>
                 </div>
                 <div className="t-album">{h.album || '—'}</div>
-                <div />
+                <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                  <DownloadTrackButton
+                    track={playableTracks[i]}
+                    downloading={downloadingIds.has(h.track_id)}
+                    downloaded={downloadedIds.has(h.track_id)}
+                    onDownload={onDownloadTrack}
+                  />
+                </div>
                 <div className="mono track-time">{formatRelativeTime(h.played_at)}</div>
               </div>
             ))}

@@ -20,6 +20,8 @@ import {
   Compass,
   Disc3,
   Download,
+  FolderOpen,
+  HardDrive,
   Heart,
   ListMusic,
   ListOrdered,
@@ -52,6 +54,7 @@ import { ArtistLinks } from './components/ArtistLinks';
 import { ArtistView } from './components/ArtistView';
 import { AuthModal } from './components/AuthModal';
 import { DiscoverView } from './components/DiscoverView';
+import { DownloadTrackButton } from './components/DownloadTrackButton';
 import { HistoryView } from './components/HistoryView';
 import { PlaylistView } from './components/PlaylistView';
 import { UpdateModal } from './components/UpdateModal';
@@ -85,6 +88,16 @@ import {
   getSkippedVersion,
   isNewerVersion,
 } from './lib/version';
+import {
+  clearAudioCache,
+  downloadTrackToLocal,
+  getAudioCacheStats,
+  initLocalAudioProxy,
+  openDownloadsFolder,
+  preloadTrackToLocalCache,
+  resolvePlayableAudioUrl,
+  type AudioCacheStats,
+} from './lib/audioEngine';
 
 /** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页） */
 type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'ai' | 'backend';
@@ -179,6 +192,11 @@ export default function App() {
   const [relFile, setRelFile] = useState<File | null>(null);
   const [relUploading, setRelUploading] = useState(false);
 
+  // 本地音频热缓存统计与单曲下载状态
+  const [cacheStats, setCacheStats] = useState<AudioCacheStats | null>(null);
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(() => new Set());
+
   // 播放器状态、播放模式与右侧播放队列抽屉
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -186,6 +204,7 @@ export default function App() {
   const userRef = useRef<UserProfile | null>(null);
   const modalBlockingSpaceRef = useRef(false);
   const playSessionRef = useRef<PlaySession | null>(null);
+  const preloadedNextKeyRef = useRef<string | null>(null);
 
   const [playlist, setPlaylist] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -373,6 +392,12 @@ export default function App() {
 
     refreshSystem();
     loadDiscover(0, 0);
+    // 初始化本机 127.0.0.1 音频热缓存代理与磁盘缓存统计（桌面端自动生效）
+    initLocalAudioProxy().then(() => {
+      getAudioCacheStats().then((st) => {
+        if (st) setCacheStats(st);
+      });
+    });
 
     // 读取 Tauri 内置版本号并在 2.5 秒后静默检查云端是否有新版本
     let updateTimer: number | undefined;
@@ -631,13 +656,14 @@ export default function App() {
     loadDiscover(nextBatch, discoverHeroBatch);
   };
 
-  /** 切歌并开始播放 */
+  /** 切歌并开始播放（桌面端自动经由本机 127.0.0.1 音频热缓存代理，二播 0 流量秒开） */
   const playTrackList = async (list: Track[], idx: number) => {
     const target = list[idx];
     if (!target) return;
 
     flushPlayHistory(false);
     playSessionRef.current = { track: target, maxTimeSec: 0, reported: false };
+    preloadedNextKeyRef.current = null;
 
     setPlaylist(list);
     setCurrentIndex(idx);
@@ -648,7 +674,7 @@ export default function App() {
 
     const audio = audioRef.current;
     if (audio) {
-      audio.src = api.playUrl(target.source, target.source_id);
+      audio.src = resolvePlayableAudioUrl(target);
       audio.play().catch(() => {
         setBuffering(false);
       });
@@ -836,11 +862,73 @@ export default function App() {
   const userInitial = user ? (user.nickname || user.username).slice(0, 1).toUpperCase() : '';
   const favTotalDur = formatTotalDuration(favoriteTracks);
 
-  /** 渲染曲目行右侧的「加入歌单 + 喜欢」双操作按钮 */
+  /** 一键下载单曲到本机「我的音乐\MusicFree」目录（命中热缓存则 2ms 秒拷，不花云端重复流量） */
+  const handleDownloadTrack = useCallback(
+    async (track: Track) => {
+      if (downloadingIds.has(track.id)) return;
+      setDownloadingIds((prev) => new Set(prev).add(track.id));
+      try {
+        const res = await downloadTrackToLocal(track);
+        setDownloadedIds((prev) => new Set(prev).add(track.id));
+        getAudioCacheStats().then((st) => {
+          if (st) setCacheStats(st);
+        });
+        if (res.from_cache) {
+          showToast(`已秒速保存到本地：${res.filename}（${formatBytes(res.size_bytes)}）`);
+        } else if (res.size_bytes > 0) {
+          showToast(`下载完成：${res.filename}（${formatBytes(res.size_bytes)}）`);
+        } else {
+          showToast(`已开始下载：${res.filename}`);
+        }
+      } catch (err) {
+        const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '下载失败，请稍后重试';
+        showToast(msg);
+      } finally {
+        setDownloadingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(track.id);
+          return next;
+        });
+      }
+    },
+    [downloadingIds, showToast],
+  );
+
+  /** 打开本机歌曲下载目录（%USERPROFILE%\Music\MusicFree） */
+  const handleOpenDownloadsFolder = async () => {
+    setAccountMenuOpen(false);
+    try {
+      const dir = await openDownloadsFolder();
+      if (dir) showToast(`已打开下载目录：${dir}`);
+    } catch (err) {
+      showToast(typeof err === 'string' ? err : '无法打开下载目录');
+    }
+  };
+
+  /** 清空本地音频热缓存（保留用户主动下载到音乐目录的歌曲） */
+  const handleClearAudioCache = async () => {
+    setAccountMenuOpen(false);
+    try {
+      const freed = await clearAudioCache();
+      const st = await getAudioCacheStats();
+      if (st) setCacheStats(st);
+      showToast(freed > 0 ? `已清理本地音频缓存 ${formatBytes(freed)}` : '当前本地音频缓存已为空');
+    } catch {
+      showToast('清理缓存失败');
+    }
+  };
+
+  /** 渲染曲目行右侧的「下载 + 加入歌单 + 喜欢」三操作按钮 */
   const renderTrackActions = (t: Track) => {
     const isFav = favIdSet.has(t.id);
     return (
       <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+        <DownloadTrackButton
+          track={t}
+          downloading={downloadingIds.has(t.id)}
+          downloaded={downloadedIds.has(t.id)}
+          onDownload={handleDownloadTrack}
+        />
         <button className="icon-btn" onClick={(e) => openPlaylistPicker(e, t)} title="加入歌单">
           <Plus size={17} />
         </button>
@@ -868,9 +956,26 @@ export default function App() {
         onPause={() => setPlaying(false)}
         onTimeUpdate={(e) => {
           const sec = e.currentTarget.currentTime;
+          const dur = e.currentTarget.duration || duration;
           setCurrentTime(sec);
           if (playSessionRef.current && sec > playSessionRef.current.maxTimeSec) {
             playSessionRef.current.maxTimeSec = sec;
+          }
+          // 下一首静默预加载：稳定播放满 10 秒或距本曲结束不足 25 秒时，提前将下一首拉入本地 SSD 缓存
+          if (
+            currentTrack &&
+            playlist.length > 1 &&
+            playMode === 'loop' &&
+            (sec >= 10 || (dur > 25 && dur - sec <= 25))
+          ) {
+            const nextTrack = playlist[(currentIndex + 1) % playlist.length];
+            if (nextTrack && nextTrack.id !== currentTrack.id) {
+              const key = `${currentTrack.id}->${nextTrack.id}`;
+              if (preloadedNextKeyRef.current !== key) {
+                preloadedNextKeyRef.current = key;
+                preloadTrackToLocalCache(nextTrack);
+              }
+            }
           }
         }}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
@@ -1159,7 +1264,17 @@ export default function App() {
                 {user ? (
                   <button
                     className={`account-avatar-btn ${accountMenuOpen ? 'open' : ''}`}
-                    onClick={() => setAccountMenuOpen((v) => !v)}
+                    onClick={() => {
+                      setAccountMenuOpen((v) => {
+                        const next = !v;
+                        if (next) {
+                          getAudioCacheStats().then((st) => {
+                            if (st) setCacheStats(st);
+                          });
+                        }
+                        return next;
+                      });
+                    }}
                     title={`${user.nickname} (@${user.username})`}
                   >
                     <span className="avatar-ring">
@@ -1249,6 +1364,21 @@ export default function App() {
                         <span>{availableUpdate ? `升级到 v${availableUpdate.version}` : '检查更新'}</span>
                         <span className="ap-ver-tag mono">v{appVersion}</span>
                       </button>
+                      {isTauriRuntime() && (
+                        <>
+                          <button className="ap-item" onClick={handleOpenDownloadsFolder}>
+                            <FolderOpen size={15} />
+                            <span>打开下载目录</span>
+                          </button>
+                          <button className="ap-item" onClick={handleClearAudioCache}>
+                            <HardDrive size={15} />
+                            <span>清理音频缓存</span>
+                            <span className="ap-ver-tag mono">
+                              {cacheStats ? formatBytes(cacheStats.total_bytes) : '0 B'}
+                            </span>
+                          </button>
+                        </>
+                      )}
                       {canManageServer && (
                         <button
                           className="ap-item"
@@ -1311,6 +1441,8 @@ export default function App() {
                 currentTrackId={currentTrack?.id}
                 playing={playing}
                 favIdSet={favIdSet}
+                downloadingIds={downloadingIds}
+                downloadedIds={downloadedIds}
                 onPlayList={playTrackList}
                 onExploreTopic={(kw) => doSearch(kw)}
                 onOpenArtist={openArtistByName}
@@ -1318,6 +1450,7 @@ export default function App() {
                 onRefreshBatch={handleRefreshDiscover}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
+                onDownloadTrack={handleDownloadTrack}
               />
             )}
 
@@ -1330,9 +1463,12 @@ export default function App() {
                 currentTrackId={currentTrack?.id}
                 playing={playing}
                 favIdSet={favIdSet}
+                downloadingIds={downloadingIds}
+                downloadedIds={downloadedIds}
                 onPlayList={playTrackList}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
+                onDownloadTrack={handleDownloadTrack}
                 onOpenArtist={openArtistByName}
                 onNotify={showToast}
               />
@@ -1483,10 +1619,13 @@ export default function App() {
                 selectedPlaylistId={selectedPlaylistId}
                 currentTrackId={currentTrack?.id}
                 playing={playing}
+                downloadingIds={downloadingIds}
+                downloadedIds={downloadedIds}
                 onSelectPlaylist={setSelectedPlaylistId}
                 onRefreshPlaylists={refreshUserPlaylists}
                 onPlayList={playTrackList}
                 onOpenArtist={openArtistByName}
+                onDownloadTrack={handleDownloadTrack}
                 onOpenAuth={() => setAuthOpen(true)}
                 onNotify={showToast}
               />
@@ -1614,8 +1753,11 @@ export default function App() {
               <HistoryView
                 user={user}
                 refreshTick={historyRefreshTick}
+                downloadingIds={downloadingIds}
+                downloadedIds={downloadedIds}
                 onPlayList={playTrackList}
                 onOpenArtist={openArtistByName}
+                onDownloadTrack={handleDownloadTrack}
                 onOpenAuth={() => setAuthOpen(true)}
               />
             )}
@@ -1626,11 +1768,14 @@ export default function App() {
                 currentTrackId={currentTrack?.id}
                 playing={playing}
                 favIdSet={favIdSet}
+                downloadingIds={downloadingIds}
+                downloadedIds={downloadedIds}
                 onPlayList={playTrackList}
                 onSearchKeyword={(kw) => doSearch(kw)}
                 onOpenArtist={openArtistByName}
                 onToggleFavorite={toggleFavorite}
                 onOpenAddMenu={openPlaylistPicker}
+                onDownloadTrack={handleDownloadTrack}
                 onRefreshPlaylists={refreshUserPlaylists}
                 onOpenAuth={() => setAuthOpen(true)}
                 onNotify={showToast}
@@ -1995,6 +2140,13 @@ export default function App() {
               >
                 <Plus size={16} />
               </button>
+              <DownloadTrackButton
+                track={currentTrack}
+                downloading={downloadingIds.has(currentTrack.id)}
+                downloaded={downloadedIds.has(currentTrack.id)}
+                onDownload={handleDownloadTrack}
+                size={16}
+              />
             </div>
           )}
         </div>

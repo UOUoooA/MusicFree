@@ -7,7 +7,7 @@
 const SKIPPED_VERSION_KEY = 'musicfree.update.skipped_version';
 
 /** Web 预览态兜底版本号（Tauri 桌面端会实时读取内置 CARGO_PKG_VERSION） */
-export const FALLBACK_APP_VERSION = '1.0.0';
+export const FALLBACK_APP_VERSION = '1.1.0';
 
 /** 解析三段式语义化版本号，例如 "v1.2.3" -> [1, 2, 3] */
 function parseSemver(raw: string): [number, number, number] {

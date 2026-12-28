@@ -22,6 +22,7 @@ import {
 } from '../lib/api';
 import { formatMs } from '../lib/lrc';
 import { ArtistLinks } from './ArtistLinks';
+import { DownloadTrackButton } from './DownloadTrackButton';
 
 interface PlaylistViewProps {
   user: UserProfile | null;
@@ -29,10 +30,13 @@ interface PlaylistViewProps {
   selectedPlaylistId: string | null;
   currentTrackId?: string;
   playing: boolean;
+  downloadingIds: Set<string>;
+  downloadedIds: Set<string>;
   onSelectPlaylist: (id: string | null) => void;
   onRefreshPlaylists: () => Promise<void>;
   onPlayList: (tracks: Track[], index: number) => void;
   onOpenArtist: (name: string) => void;
+  onDownloadTrack: (track: Track) => void;
   onOpenAuth: () => void;
   onNotify: (msg: string) => void;
 }
@@ -75,10 +79,13 @@ export function PlaylistView({
   selectedPlaylistId,
   currentTrackId,
   playing,
+  downloadingIds,
+  downloadedIds,
   onSelectPlaylist,
   onRefreshPlaylists,
   onPlayList,
   onOpenArtist,
+  onDownloadTrack,
   onOpenAuth,
   onNotify,
 }: PlaylistViewProps) {
@@ -290,6 +297,12 @@ export function PlaylistView({
                   <div className="t-album">{t.album || '—'}</div>
 
                   <div className="action-cell" onClick={(e) => e.stopPropagation()}>
+                    <DownloadTrackButton
+                      track={t}
+                      downloading={downloadingIds.has(t.id)}
+                      downloaded={downloadedIds.has(t.id)}
+                      onDownload={onDownloadTrack}
+                    />
                     <button
                       className="icon-btn"
                       title="移出歌单"

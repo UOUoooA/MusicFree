@@ -10,6 +10,7 @@
 import { Disc3, Heart, Play, Plus, RefreshCw } from 'lucide-react';
 import type { DiscoverPayload, Track } from '../lib/api';
 import { ArtistLinks } from './ArtistLinks';
+import { DownloadTrackButton } from './DownloadTrackButton';
 
 interface DiscoverViewProps {
   data: DiscoverPayload | null;
@@ -17,6 +18,8 @@ interface DiscoverViewProps {
   currentTrackId?: string;
   playing: boolean;
   favIdSet: Set<string>;
+  downloadingIds: Set<string>;
+  downloadedIds: Set<string>;
   onPlayList: (tracks: Track[], index: number) => void;
   onExploreTopic: (query: string) => void;
   onOpenArtist: (name: string) => void;
@@ -24,6 +27,7 @@ interface DiscoverViewProps {
   onRefreshBatch: () => void;
   onToggleFavorite: (track: Track) => void;
   onOpenAddMenu: (e: React.MouseEvent, track: Track) => void;
+  onDownloadTrack: (track: Track) => void;
 }
 
 /** 根据音质文案映射极简纤细描边微标 */
@@ -39,6 +43,8 @@ export function DiscoverView({
   currentTrackId,
   playing,
   favIdSet,
+  downloadingIds,
+  downloadedIds,
   onPlayList,
   onExploreTopic,
   onOpenArtist,
@@ -46,6 +52,7 @@ export function DiscoverView({
   onRefreshBatch,
   onToggleFavorite,
   onOpenAddMenu,
+  onDownloadTrack,
 }: DiscoverViewProps) {
   if (!data && loading) {
     return (
@@ -265,6 +272,13 @@ export function DiscoverView({
                   </div>
 
                   <div className="quick-actions" onClick={(e) => e.stopPropagation()}>
+                    <DownloadTrackButton
+                      track={track}
+                      downloading={downloadingIds.has(track.id)}
+                      downloaded={downloadedIds.has(track.id)}
+                      onDownload={onDownloadTrack}
+                      size={15}
+                    />
                     <button
                       className="icon-btn"
                       title="加入歌单"

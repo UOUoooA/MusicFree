@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "musicfree-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2319,8 +2319,9 @@ dependencies = [
 
 [[package]]
 name = "musicfree-desktop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
+ "axum",
  "futures",
  "hex",
  "reqwest 0.12.28",
@@ -2329,11 +2330,12 @@ dependencies = [
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
+ "tokio",
 ]
 
 [[package]]
 name = "musicfree-server"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2364,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "musicfree-types"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "serde",
