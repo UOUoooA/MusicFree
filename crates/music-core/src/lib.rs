@@ -25,23 +25,37 @@ use crate::providers::{
 };
 
 /// 核心多源异步音乐引擎
-/// 内部使用共享 HTTP 连接池（`reqwest::Client`）与动态分发列表（`Vec<Arc<dyn MusicProvider>>`）
+/// 内部使用双连接池隔离设计：
+///   - `client`：短超时（10s）连接池，专用于搜歌、歌词、歌手档案等元数据接口，防慢节点拖垮响应；
+///   - `stream_client`：长流专用连接池（10s 建连 + 30s 空闲读超时、无总时长上限），专用于 20~80MB 无损音频流式代理与下载，
+///     彻底杜绝大无损文件在 10 秒处被强行掐断导致客户端报 `error decoding response body`。
 #[derive(Clone)]
 pub struct MusicEngine {
     client: Client,
+    stream_client: Client,
     providers: Vec<Arc<dyn MusicProvider>>,
 }
 
 impl MusicEngine {
     /// 初始化全局复用的 HTTP 连接池并注册四个内置音源提供者
     pub fn new() -> Self {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
         let client = Client::builder()
-            .timeout(Duration::from_secs(10)) // 单次请求总超时，防止死等
+            .timeout(Duration::from_secs(10)) // 元数据短超时，防止死等
             .connect_timeout(Duration::from_secs(6)) // TCP/TLS 建连超时
             .danger_accept_invalid_certs(true) // 兼容部分第三方解析节点证书过期问题
-            .user_agent(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-            )
+            .user_agent(ua)
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
+        let stream_client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30)) // 仅检测单次读空闲超时，不限制整首歌总下载时长
+            .no_gzip()
+            .no_brotli()
+            .danger_accept_invalid_certs(true)
+            .user_agent(ua)
             .build()
             .unwrap_or_else(|_| Client::new());
 
@@ -52,12 +66,21 @@ impl MusicEngine {
             Arc::new(MiguProvider::new(client.clone())),
         ];
 
-        Self { client, providers }
+        Self {
+            client,
+            stream_client,
+            providers,
+        }
     }
 
-    /// 暴露内部 HTTP 客户端给 Axum 音频流代理与 AI 接口复用连接池
+    /// 暴露短超时元数据 HTTP 客户端
     pub fn http_client(&self) -> &Client {
         &self.client
+    }
+
+    /// 暴露无总时长上限的音频长流专用 HTTP 客户端（供 `/api/v1/music/play` 流式转发与无损下载使用）
+    pub fn stream_http_client(&self) -> &Client {
+        &self.stream_client
     }
 
     /// 返回当前已注册的所有音源元信息

@@ -301,15 +301,19 @@ async fn proxy_audio_stream(
         return (StatusCode::BAD_REQUEST, "未知音源").into_response();
     };
 
-    // 优先读直链缓存
+    // 优先读直链缓存（同时取出真实探测出的音频格式 ext，防止上游返回笼统 MIME 导致无损被误判为 mp3）
     let cache_key = format!("mf:stream:v2:{}:{}", source.as_str(), id);
-    let mut target_url = if let Some(cached) = state.cache.get(&cache_key).await {
-        serde_json::from_str::<StreamPayload>(&cached)
-            .ok()
-            .map(|p| p.url)
+    let cached_payload = if let Some(cached) = state.cache.get(&cache_key).await {
+        serde_json::from_str::<StreamPayload>(&cached).ok()
     } else {
         None
     };
+
+    let mut target_url = cached_payload.as_ref().map(|p| p.url.clone());
+    let mut resolved_ext = cached_payload
+        .as_ref()
+        .map(|p| p.ext.clone())
+        .unwrap_or_default();
 
     let mut from_cache = target_url.is_some();
     if target_url.is_none() {
@@ -318,12 +322,13 @@ async fn proxy_audio_stream(
                 let payload = StreamPayload {
                     url: u.clone(),
                     quality_label: q.label().to_string(),
-                    ext,
+                    ext: ext.clone(),
                 };
                 if let Ok(s) = serde_json::to_string(&payload) {
                     state.cache.set(&cache_key, &s, Some(600)).await;
                 }
                 target_url = Some(u);
+                resolved_ext = ext;
             }
             Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
         }
@@ -337,9 +342,13 @@ async fn proxy_audio_stream(
         MusicSource::Migu => "https://h5.nf.migu.cn/",
     };
 
-    // 构造上游流请求并透传前端的 Range 头
+    // 使用无总时长上限的长流专用客户端（stream_http_client），彻底杜绝 20~60MB 无损文件在 10 秒处被截断！
     let fetch_upstream = |u: &str| {
-        let mut req = state.engine.http_client().get(u).header("Referer", referer);
+        let mut req = state
+            .engine
+            .stream_http_client()
+            .get(u)
+            .header("Referer", referer);
         if let Some(range) = headers.get(header::RANGE) {
             req = req.header(header::RANGE, range);
         }
@@ -356,11 +365,12 @@ async fn proxy_audio_stream(
                     let payload = StreamPayload {
                         url: u.clone(),
                         quality_label: q.label().to_string(),
-                        ext,
+                        ext: ext.clone(),
                     };
                     if let Ok(s) = serde_json::to_string(&payload) {
                         state.cache.set(&cache_key, &s, Some(600)).await;
                     }
+                    resolved_ext = ext;
                     match fetch_upstream(&u).await {
                         Ok(r) => r,
                         Err(e) => return (StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
@@ -376,11 +386,10 @@ async fn proxy_audio_stream(
     };
     let _ = from_cache;
 
-    // 透传核心音频响应头（Content-Type / Content-Length / Content-Range / Accept-Ranges）
+    // 透传核心音频响应头（Content-Length / Content-Range / Accept-Ranges），并校正真实的 Content-Type
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut resp_builder = Response::builder().status(status);
     for h in [
-        header::CONTENT_TYPE,
         header::CONTENT_LENGTH,
         header::CONTENT_RANGE,
         header::ACCEPT_RANGES,
@@ -389,7 +398,17 @@ async fn proxy_audio_stream(
             resp_builder = resp_builder.header(&h, val);
         }
     }
-    if upstream.headers().get(header::CONTENT_TYPE).is_none() {
+    let corrected_ctype = match resolved_ext.to_lowercase().as_str() {
+        "flac" => Some("audio/flac"),
+        "m4a" | "mp4" => Some("audio/mp4"),
+        "wav" => Some("audio/wav"),
+        _ => None,
+    };
+    if let Some(ct) = corrected_ctype {
+        resp_builder = resp_builder.header(header::CONTENT_TYPE, ct);
+    } else if let Some(val) = upstream.headers().get(header::CONTENT_TYPE) {
+        resp_builder = resp_builder.header(header::CONTENT_TYPE, val);
+    } else {
         resp_builder = resp_builder.header(header::CONTENT_TYPE, "audio/mpeg");
     }
     let _ = &mut upstream;
