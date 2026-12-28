@@ -183,12 +183,14 @@ async fn test_app_release_rbac_upload_and_download_flow() {
     assert_eq!(v1_json["data"]["has_release"], true);
     assert_eq!(v1_json["data"]["latest"]["version"], "1.1.0");
 
+    // 4.5 回归校验：携带 Accept-Encoding: gzip 下载安装包时，后端必须跳过压缩并保留 Content-Length
     let dl_resp = must_ok(
         app.clone()
             .oneshot(must_ok(
                 Request::builder()
                     .method(Method::GET)
                     .uri("/api/v1/app/download/MusicFree_1.1.0_x64-setup.exe")
+                    .header(header::ACCEPT_ENCODING, "gzip, br")
                     .body(Body::empty()),
                 "构造下载请求失败",
             ))
@@ -196,6 +198,18 @@ async fn test_app_release_rbac_upload_and_download_flow() {
         "下载失败",
     );
     assert_eq!(dl_resp.status(), StatusCode::OK);
+    assert!(
+        dl_resp.headers().get(header::CONTENT_ENCODING).is_none(),
+        "安装包二进制流绝不可再套一层 gzip 压缩"
+    );
+    assert_eq!(
+        dl_resp
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()),
+        Some(fake_installer.len().to_string().as_str()),
+        "下载响应必须保留精确 Content-Length 供客户端显示进度条"
+    );
     let dl_bytes = must_ok(dl_resp.into_body().collect().await, "读取下载流失败").to_bytes();
     assert_eq!(dl_bytes.as_ref(), fake_installer.as_slice());
 

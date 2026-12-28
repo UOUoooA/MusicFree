@@ -165,6 +165,8 @@ async fn download_and_install_update(
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
+        .no_gzip()
+        .no_brotli()
         .user_agent(format!("MusicFree-Desktop/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("初始化下载器失败：{e}"))?;

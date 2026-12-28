@@ -194,6 +194,8 @@ impl AudioCacheManager {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(12))
             .timeout(Duration::from_secs(180))
+            .no_gzip()
+            .no_brotli()
             .user_agent(format!("MusicFree-Desktop/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| Client::new());
