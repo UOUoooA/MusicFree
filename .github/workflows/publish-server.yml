@@ -1,8 +1,8 @@
 # =============================================================================
 # MusicFree 生产级全自动 CI/CD 流水线（测试 -> 构建镜像 -> 自动发布阿里云 -> 健康验收/自动回滚）
-# 触发时机：
-#   - 推送后端、核心引擎、容器或部署配置变更到 main / dev 分支；
-#   - 或在 GitHub Actions 页面手动点击 Run workflow 随时发布。
+# 触发时机（标准环境隔离：dev 仅跑 CI 门禁，合并到 main 才发布线上）：
+#   - 合并推送到 main 分支且包含后端、核心引擎、容器或部署配置变更；
+#   - 或在 GitHub Actions 页面手动点击 Run workflow 随时应急发布。
 # 安全设计：
 #   - 仅使用专用 Ed25519 SSH 部署私钥（存在 GitHub Secrets），不保存 root 密码；
 #   - 升级时仅重启 server 容器（--no-deps），PostgreSQL 16 与 Redis 7 零中断；
@@ -13,7 +13,7 @@ name: Build & Deploy Server (CD)
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"

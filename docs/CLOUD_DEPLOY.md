@@ -104,10 +104,13 @@ grep POSTGRES_PASSWORD /opt/musicfree/deploy/.env
 
 ---
 
-## 第五步：开启全自动 CD 流水线（以后 `git push` 自动上线，不用开 SSH！）
+## 第五步：开启全自动 CD 流水线（标准分支隔离：`dev` 开发、`main` 发版）
 
-本项目已内置三阶段企业级 CI/CD 流水线（`.github/workflows/publish-server.yml`）：
-`自动测试门禁` -> `云端编译并推送 Docker 镜像` -> `自动 SSH 热更新阿里云 + 健康验收 + 失败自动回滚`。
+本项目采用标准双分支发布隔离机制：
+- **`dev` 分支（开发环境）**：日常写代码、调界面、修 Bug 全部在 `dev` 提交，推送后**仅运行 `MusicFree CI` 门禁检查**，绝不干扰线上服务；
+- **`main` 分支（生产分支）**：开发验收完毕后将 `dev` 合并到 `main`，即自动按改动范围触发生产发布：
+  - 改动后端/核心库/编排文件 -> 自动触发 **Build & Deploy Server (CD)**（测试 -> 构建镜像 -> SSH 无中断热更新阿里云 -> 健康验收/失败回滚）；
+  - 改动桌面端/版本号文件 -> 自动触发 **Build & Release Desktop (CD)**（门禁 -> Windows NSIS 打包 -> GitHub Releases 归档 -> 阿里云原子推送全员更新）。
 
 只需在首次配一次专用的免密部署 SSH 密钥（约 1 分钟）：
 
@@ -126,7 +129,7 @@ cat ~/.ssh/musicfree_deploy
 - `ALIYUN_USER`：`root`
 - `ALIYUN_SSH_KEY`：粘贴刚才复制的完整部署私钥
 
-配置完成后，以后只要本地 `git push`，GitHub Actions 就会自动完成测试、打包镜像、更新阿里云、验证 PostgreSQL/Redis 存活，并自动清理旧镜像！
+配置完成后，以后只需在 `dev` 安心开发，准备上线时把 `dev` 合并到 `main`（本地合并推送或在 GitHub 提 PR 点 Merge），前后端就会全自动完成测试、打包与阿里云上线！
 
 ---
 
@@ -135,9 +138,9 @@ cat ~/.ssh/musicfree_deploy
 项目已内置桌面端三阶段自动发布流水线（`.github/workflows/publish-desktop.yml`）：
 `Windows 云端编译与 NSIS 打包` -> `自动归档 GitHub Releases` -> `复用上述阿里云免密密钥原子推送到线上并双验收`（**不需要新增任何 Secret**）。
 
-支持 2 种极简零误触发版方式（平时改小界面、换图标推 `dev` 不会乱触发打包）：
-1. **打语义化标签自动发版**：执行 `git tag v1.2.0 && git push origin v1.2.0`（流水线会自动同步三处版本号并提取提交记录作为中文更新日志）；
-2. **GitHub 网页一键点发**：打开 GitHub -> **Actions -> Build & Release Desktop (CD) -> Run workflow**，可自定义版本号、更新日志与是否开启强制更新。
+支持 2 种发版方式（`dev` 日常开发推送不会触发打包）：
+1. **合并 `dev` 到 `main` 自动发版（推荐）**：确认功能与图标无误并升好版本号后，将 `dev` 合并到 `main` 并推送（或在 GitHub 提 `dev -> main` 的 PR 点击合并），只要包含桌面端变更就会自动打包并发布到阿里云；
+2. **GitHub 网页一键点发**：打开 GitHub -> **Actions -> Build & Release Desktop (CD) -> Run workflow**，可自定义版本号、手写更新日志与是否开启强制更新。
 
 流水线变绿后，所有已安装用户（含你自己）打开软件或点「检查更新」，即可自动从阿里云 200M 带宽高速覆盖升级！
 

@@ -7,8 +7,8 @@
 #   4. 复用已配好的阿里云免密 SSH 密钥，原子发布到阿里云并执行线上接口与下载头双验收，
 #      全员客户端打开即自动弹窗一键高速升级（同时可选归档到 GitHub Releases）。
 #
-# 两种黄金标准触发方式（零误触，平时改 UI/图标推 dev 不会浪费时间乱发版）：
-#   - 方式 A（标准发版）：推送语义化版本标签（例如 git tag v1.2.0 && git push origin v1.2.0）；
+# 两种标准生产发版方式（环境严格隔离：dev 日常开发只跑 CI，绝不触发线上发版）：
+#   - 方式 A（推荐）：将验证通过的 dev 分支合并到 main（且包含桌面端改动），自动打包并推送到阿里云全员更新；
 #   - 方式 B（随时点发）：在 GitHub Actions 页面点击 Run workflow，支持自定义版本号、更新日志与强制更新。
 # =============================================================================
 
@@ -16,8 +16,12 @@ name: Build & Release Desktop (CD)
 
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/shared-types/**"
   workflow_dispatch:
     inputs:
       version:
