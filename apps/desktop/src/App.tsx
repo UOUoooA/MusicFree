@@ -2689,7 +2689,7 @@ export default function App() {
           />
           <div className="dock-vol">
             <Volume2 size={16} className="muted-icon" />
-            <div className="custom-track" style={{ width: 78 }} onClick={volumeByClick}>
+            <div className="custom-track" style={{ width: 74, minWidth: 48, flex: '0 1 74px' }} onClick={volumeByClick}>
               <div className="custom-rail">
                 <div className="custom-fill" style={{ width: `${volume * 100}%` }} />
               </div>

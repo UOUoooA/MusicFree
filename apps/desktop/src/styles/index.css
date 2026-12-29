@@ -2316,9 +2316,9 @@ body,
   border-top: 1px solid var(--border);
   background: var(--bg-dock);
   display: grid;
-  grid-template-columns: 310px 1fr 350px;
+  grid-template-columns: minmax(200px, 310px) minmax(240px, 1fr) minmax(240px, 340px);
   align-items: center;
-  gap: 16px;
+  gap: 14px;
 }
 
 .dock-left {
@@ -2460,12 +2460,14 @@ body,
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+  min-width: 0;
 }
 
 .dock-vol {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 /* 底部控制栏睡眠定时按钮与向上浮层（Monochrome Obsidian Studio） */
