@@ -22,6 +22,7 @@ description: >-
 2. `<FEATURE_DIR>/spec.md`
 3. `<FEATURE_DIR>/plan.md`
 4. `<FEATURE_DIR>/tasks.md`
+5. 若当前会话已连接 **Rigour MCP**，开工前先查询本次涉及文件的历史避坑规则与团队记忆（未连接则跳过）。
 
 检查 `tasks.md` 中是否全部已完成：
 - 如果所有任务都已标记为 `- [x]`，提示用户所有任务已完成，并询问是否需要重新运行门禁验证或开启新需求。
@@ -41,6 +42,7 @@ description: >-
 1. **通用必跑门禁**：
    - `pnpm check:all`（格式检查 + 后端 Clippy 零警告 + 前端 TS 与 Vite 构建）
    - `pnpm test:rust`（后端与核心 crate 测试）
+   - `node .rigour/bin/rigour.mjs check`（Rigour 本地代码质检：拦截幻觉导入、硬编码密钥、安全漏洞与质量漂移；严禁私自修改 `rigour.yml` 放宽阈值来绕过检查）
 2. **条件追加门禁**：
    - 若改动涉及 `apps/desktop/src-tauri/**`，必须追加执行：
      - `cargo clippy -p musicfree-desktop --all-targets -- -D warnings`

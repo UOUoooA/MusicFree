@@ -28,6 +28,7 @@ description: >-
 - 涉及音源引擎：`crates/music-core`
 - 涉及后端服务：`apps/server/src/{middleware,routes,services,repositories}` 及双库迁移 `apps/server/migrations/{sqlite,postgres}`
 - 涉及桌面端前端与原生壳：`apps/desktop/src/lib/api.ts`、`audioEngine.ts`、`src/components/`、`apps/desktop/src-tauri/src/`
+- 若当前会话已连接 **Rigour MCP**，可顺手查询目标模块的历史避坑记忆（未连接则直接跳过，不阻塞）。
 
 ### 第三步：创建或定位 Spec 目录（与 Spec Kit 100% 兼容）
 1. 如果用户在当前需求上要求**修订已有方案**：读取 `.specify/feature.json` 中的 `feature_directory`，直接更新该目录下的文档，不新建编号目录。

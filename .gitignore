@@ -29,3 +29,15 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Rigour Artifacts
+rigour-report.json
+rigour-fix-packet.json
+.rigour/*
+!.rigour/dismissed.json
+!.rigour/dismissed-review-items.json
+!.rigour/rule-overrides.json
+!.rigour/reviewed.json
+!.rigour/backtest.json
+!.rigour/rules/
+!.rigour/bin/

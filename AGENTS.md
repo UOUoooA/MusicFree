@@ -41,7 +41,7 @@
 
 ## 4. 交付前必跑门禁
 
-- 通用检查：`pnpm check:all`、`pnpm test:rust`
+- 通用检查：`pnpm check:all`、`pnpm test:rust`、`node .rigour/bin/rigour.mjs check`（Rigour 质检，禁止私自修改 `rigour.yml` 放宽规则）
 - 改动 `apps/desktop/src-tauri/**` 时追加：
   - `cargo clippy -p musicfree-desktop --all-targets -- -D warnings`
   - `cargo test -p musicfree-desktop --lib`
