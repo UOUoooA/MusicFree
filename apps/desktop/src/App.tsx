@@ -58,6 +58,7 @@ import { DownloadTrackButton } from './components/DownloadTrackButton';
 import { HistoryView } from './components/HistoryView';
 import { PlaylistView } from './components/PlaylistView';
 import { QueueDrawer, type PlayMode } from './components/QueueDrawer';
+import { SleepTimerControl } from './components/SleepTimerControl';
 import { UpdateModal } from './components/UpdateModal';
 import {
   api,
@@ -82,6 +83,21 @@ import {
   type UserProfile,
 } from './lib/api';
 import { findActiveLyricIndex, formatMs, formatSec, type LyricLine, parseLrc } from './lib/lrc';
+import {
+  clearSleepTimerState,
+  computeFadeGain,
+  createCountdownState,
+  createEndOfTrackState,
+  extendSleepTimerState,
+  getRemainingMs,
+  loadSleepTimerState,
+  saveSleepTimerState,
+  shouldStopOnTrackEnd,
+  SLEEP_TIMER_EXTEND_MINUTES,
+  SLEEP_TIMER_FADE_MS,
+  updateFinishTrackOption,
+  type SleepTimerState,
+} from './lib/sleepTimer';
 import {
   clearSkippedVersion,
   FALLBACK_APP_VERSION,
@@ -239,8 +255,16 @@ export default function App() {
   const [volume, setVolume] = useState(0.85);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [showTranslation, setShowTranslation] = useState(true);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(() => loadSleepTimerState());
+  const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
+  const [sleepNowMs, setSleepNowMs] = useState(() => Date.now());
 
   const currentTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
+  const sleepTimerRef = useRef<SleepTimerState>(sleepTimer);
+  const volumeRef = useRef(volume);
+  const fadeBypassedRef = useRef(false);
+  const currentTrackRef = useRef<Track | null>(currentTrack);
+  const sleepRemainingMs = getRemainingMs(sleepTimer, sleepNowMs);
   const favIdSet = useMemo(() => new Set(favorites.map((f) => f.track_id)), [favorites]);
   const activeLyricIdx = useMemo(() => findActiveLyricIndex(lyrics, currentTime), [lyrics, currentTime]);
   const hasTranslation = useMemo(() => lyrics.some((l) => Boolean(l.trans)), [lyrics]);
@@ -255,6 +279,27 @@ export default function App() {
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+
+  useEffect(() => {
+    sleepTimerRef.current = sleepTimer;
+  }, [sleepTimer]);
+
+  /** 原子更新睡眠定时状态并持久化至本机 localStorage */
+  const updateSleepTimer = useCallback(
+    (updater: (prev: SleepTimerState) => SleepTimerState) => {
+      setSleepTimer((prev) => {
+        const next = updater(prev);
+        sleepTimerRef.current = next;
+        saveSleepTimerState(next);
+        return next;
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     modalBlockingSpaceRef.current = authOpen || pickerTrack !== null || updateModalOpen;
@@ -539,6 +584,7 @@ export default function App() {
         setQueueOpen(false);
         setLyricsOpen(false);
         setAccountMenuOpen(false);
+        setSleepTimerOpen(false);
       } else if (
         e.code === 'Space' &&
         !modalBlockingSpaceRef.current &&
@@ -575,6 +621,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    volumeRef.current = volume;
     if (audioRef.current) audioRef.current.volume = volume;
   }, [volume]);
 
@@ -606,6 +653,79 @@ export default function App() {
         /* 历史埋点失败不打断听歌体验 */
       });
   }, []);
+
+  /** 睡眠定时倒计时调度（墙钟差值防降频漂移 + 到期前 5 秒平滑淡出并先停后还原音量） */
+  useEffect(() => {
+    if (sleepTimer.mode !== 'countdown' || sleepTimer.waitingTrackEnd || sleepTimer.endsAtMs === null) {
+      return undefined;
+    }
+
+    const restoreAudioVolume = () => {
+      if (audioRef.current) audioRef.current.volume = volumeRef.current;
+    };
+
+    const finishCountdown = () => {
+      const audio = audioRef.current;
+      const isPlayingNow = Boolean(audio && !audio.paused && currentTrackRef.current);
+      fadeBypassedRef.current = false;
+
+      if (sleepTimerRef.current.finishCurrentTrack && isPlayingNow) {
+        restoreAudioVolume();
+        updateSleepTimer((prev) => ({ ...prev, waitingTrackEnd: true }));
+        showToast('倒计时已到，将在当前歌曲播完后自动暂停');
+        return;
+      }
+
+      if (audio && !audio.paused) {
+        audio.pause();
+        restoreAudioVolume();
+        flushPlayHistory(false);
+        showToast('睡眠定时已到，已自动暂停');
+      } else {
+        restoreAudioVolume();
+        showToast('定时已结束');
+      }
+      updateSleepTimer((prev) => clearSleepTimerState(prev));
+    };
+
+    const applyFadeIfNeeded = (cur: SleepTimerState, remaining: number) => {
+      if (remaining > SLEEP_TIMER_FADE_MS) {
+        fadeBypassedRef.current = false;
+        return;
+      }
+      if (cur.finishCurrentTrack || fadeBypassedRef.current) return;
+      const audio = audioRef.current;
+      if (audio && !audio.paused) {
+        audio.volume = volumeRef.current * computeFadeGain(remaining);
+      }
+    };
+
+    const tick = () => {
+      const now = Date.now();
+      setSleepNowMs(now);
+      const cur = sleepTimerRef.current;
+      if (cur.mode !== 'countdown' || cur.waitingTrackEnd || cur.endsAtMs === null) return;
+
+      const remaining = getRemainingMs(cur, now);
+      if (remaining <= 0) {
+        finishCountdown();
+        return;
+      }
+      applyFadeIfNeeded(cur, remaining);
+    };
+
+    tick();
+    const intervalId = window.setInterval(tick, 200);
+    return () => window.clearInterval(intervalId);
+  }, [
+    sleepTimer.mode,
+    sleepTimer.endsAtMs,
+    sleepTimer.waitingTrackEnd,
+    sleepTimer.finishCurrentTrack,
+    flushPlayHistory,
+    showToast,
+    updateSleepTimer,
+  ]);
 
   /** 跳转到目标主视图并压入历史栈，便于左上角 `<` 精准回退 */
   const navigateTo = useCallback((nextTab: Tab) => {
@@ -898,8 +1018,82 @@ export default function App() {
   const volumeByClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const curTimer = sleepTimerRef.current;
+    const inFadeWindow =
+      curTimer.mode === 'countdown' &&
+      !curTimer.finishCurrentTrack &&
+      !curTimer.waitingTrackEnd &&
+      getRemainingMs(curTimer, Date.now()) <= SLEEP_TIMER_FADE_MS;
+    if (inFadeWindow) {
+      fadeBypassedRef.current = true;
+    }
+    volumeRef.current = ratio;
+    if (audioRef.current) audioRef.current.volume = ratio;
     setVolume(ratio);
   };
+
+  /** 开启预设或自定义倒计时睡眠定时 */
+  const handleStartSleepCountdown = useCallback(
+    (minutes: number, saveAsCustom: boolean) => {
+      fadeBypassedRef.current = false;
+      if (audioRef.current) audioRef.current.volume = volumeRef.current;
+      const now = Date.now();
+      setSleepNowMs(now);
+      updateSleepTimer((prev) =>
+        createCountdownState(prev, {
+          minutes,
+          finishCurrentTrack: prev.preferFinishCurrentTrack,
+          saveAsCustom,
+          nowMs: now,
+        }),
+      );
+      showToast(`已开启睡眠定时：${minutes} 分钟后暂停`);
+    },
+    [showToast, updateSleepTimer],
+  );
+
+  /** 开启「播完当前歌曲后停止」模式 */
+  const handleStartSleepEndOfTrack = useCallback(() => {
+    const audio = audioRef.current;
+    if (!currentTrackRef.current || !audio || audio.paused) {
+      showToast('当前未在播放歌曲');
+      return;
+    }
+    fadeBypassedRef.current = false;
+    audio.volume = volumeRef.current;
+    updateSleepTimer((prev) => createEndOfTrackState(prev));
+    showToast('已开启：播完当前歌曲后自动暂停');
+  }, [showToast, updateSleepTimer]);
+
+  /** 切换「到点时等当前歌曲播完再暂停」偏好与运行选项 */
+  const handleToggleSleepFinishTrack = useCallback(
+    (checked: boolean) => {
+      if (checked) {
+        fadeBypassedRef.current = false;
+        if (audioRef.current) audioRef.current.volume = volumeRef.current;
+      }
+      updateSleepTimer((prev) => updateFinishTrackOption(prev, checked));
+    },
+    [updateSleepTimer],
+  );
+
+  /** 一键延长睡眠定时 +10 分钟 */
+  const handleExtendSleepTimer = useCallback(() => {
+    fadeBypassedRef.current = false;
+    if (audioRef.current) audioRef.current.volume = volumeRef.current;
+    const now = Date.now();
+    setSleepNowMs(now);
+    updateSleepTimer((prev) => extendSleepTimerState(prev, SLEEP_TIMER_EXTEND_MINUTES, now));
+    showToast(`睡眠定时已延长 ${SLEEP_TIMER_EXTEND_MINUTES} 分钟`);
+  }, [showToast, updateSleepTimer]);
+
+  /** 取消睡眠定时并立即还原用户设定音量 */
+  const handleCancelSleepTimer = useCallback(() => {
+    fadeBypassedRef.current = false;
+    if (audioRef.current) audioRef.current.volume = volumeRef.current;
+    updateSleepTimer((prev) => clearSleepTimerState(prev));
+    showToast('已取消睡眠定时');
+  }, [showToast, updateSleepTimer]);
 
   const favoriteTracks: Track[] = useMemo(
     () =>
@@ -1048,7 +1242,12 @@ export default function App() {
       audio.removeAttribute('src');
       audio.load();
     }
-  }, [flushPlayHistory]);
+    if (shouldStopOnTrackEnd(sleepTimerRef.current)) {
+      fadeBypassedRef.current = false;
+      updateSleepTimer((prev) => clearSleepTimerState(prev));
+      showToast('播放队列已清空，已取消播完当前歌曲后停止');
+    }
+  }, [flushPlayHistory, showToast, updateSleepTimer]);
 
   /** 拖拽调整播放队列顺序，精准同步当前播放下标且不中断音频流 */
   const handleReorderQueue = (fromIndex: number, toIndex: number) => {
@@ -1227,6 +1426,13 @@ export default function App() {
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
         onEnded={() => {
           flushPlayHistory(true);
+          if (shouldStopOnTrackEnd(sleepTimerRef.current)) {
+            fadeBypassedRef.current = false;
+            if (audioRef.current) audioRef.current.volume = volumeRef.current;
+            updateSleepTimer((prev) => clearSleepTimerState(prev));
+            showToast('当前歌曲已播完，已自动暂停');
+            return;
+          }
           playNext(1, true);
         }}
         onError={() => {
@@ -2465,9 +2671,25 @@ export default function App() {
           {currentTrack && (
             <span className={qualityInlineClass(currentTrack.quality_label)}>{currentTrack.quality_label}</span>
           )}
+          <SleepTimerControl
+            open={sleepTimerOpen}
+            state={sleepTimer}
+            remainingMs={sleepRemainingMs}
+            hasPlayingTrack={Boolean(currentTrack && playing)}
+            onToggleOpen={() => {
+              setAccountMenuOpen(false);
+              setSleepTimerOpen((v) => !v);
+            }}
+            onClose={() => setSleepTimerOpen(false)}
+            onStartCountdown={handleStartSleepCountdown}
+            onStartEndOfTrack={handleStartSleepEndOfTrack}
+            onToggleFinishCurrentTrack={handleToggleSleepFinishTrack}
+            onExtend={handleExtendSleepTimer}
+            onCancel={handleCancelSleepTimer}
+          />
           <div className="dock-vol">
             <Volume2 size={16} className="muted-icon" />
-            <div className="custom-track" style={{ width: 90 }} onClick={volumeByClick}>
+            <div className="custom-track" style={{ width: 74, minWidth: 48, flex: '0 1 74px' }} onClick={volumeByClick}>
               <div className="custom-rail">
                 <div className="custom-fill" style={{ width: `${volume * 100}%` }} />
               </div>
