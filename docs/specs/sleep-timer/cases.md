@@ -29,6 +29,7 @@
 | 轮次 | 用例范围 | 分支 | 提交（短哈希） | 用例指纹 | 环境 | 结果 | 执行人 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1（合入前） | TC-F01-001 ~ TC-F01-010 | feat/sleep-timer | 7fa9ff4 | 9a6cc52c50 | Worktree：Vite 6 构建 + Node 逻辑单测(5/5) + 浏览器 UI 实测 + Rigour + Rust 测试 | 通过 | AI 智能体 |
+| 2（集成分支复验） | TC-F01-001 ~ TC-F01-010 | dev | 2bb8642 | 9a6cc52c50 | 主工作区 dev：Vite 6 重构 + Node 逻辑单测(5/5) + Rust clippy/test(12/12) + Rigour + 文档追溯 | 通过 | AI 智能体 |
 
 ## 3 需要确认
 
