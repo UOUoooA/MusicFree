@@ -1,5 +1,5 @@
 # project-doc-governance 项目配置（MusicFree 老项目中途接入 · 阶段 B）
-skill_version: 0.1.0
+skill_version: 0.2.0
 
 adoption:
   mode: "B"
@@ -28,6 +28,8 @@ split:
 
 sdd:
   spec_dir_pattern: "docs/specs/*"
+  requirements_index: ""
+  requirements_mode: "auto"
   require_requirement_ref: true
   require_clarified: true
   require_plan_redline_statement: true
@@ -44,6 +46,19 @@ gates:
   identifier_pattern: ""
   gate_config: "rigour.yml"
   protected_files: ["rigour.yml", "AGENTS.md", "docs/constitution/01-工程红线.md"]
+  scoped_checks:
+    - name: "desktop-frontend"
+      paths: ["apps/desktop/src/**", "apps/desktop/index.html", "apps/desktop/vite.config.ts"]
+      worktree_cmd: "pnpm --filter @musicfree/desktop build"
+      integration_cmd: "pnpm --filter @musicfree/desktop build"
+    - name: "desktop-tauri"
+      paths: ["apps/desktop/src-tauri/**"]
+      worktree_cmd: "cargo clippy -p musicfree-desktop --all-targets -- -D warnings && cargo test -p musicfree-desktop --lib"
+      integration_cmd: "cargo clippy -p musicfree-desktop --all-targets -- -D warnings && cargo test -p musicfree-desktop --lib"
+    - name: "rust-backend"
+      paths: ["apps/server/**", "crates/**"]
+      worktree_cmd: "pnpm lint:rust && pnpm test:rust"
+      integration_cmd: "pnpm check:all && pnpm test:rust"
 
 preinstall:
   mcp_config: ".mcp.json"

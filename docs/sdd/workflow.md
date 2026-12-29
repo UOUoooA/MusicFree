@@ -40,9 +40,10 @@ Constitution → Specify → Clarify → Plan → Tasks → Implement → Valida
 
 ## 3 初始开发与中途接入（阶段 B）
 
-1. 存量特性在被修改时才反向整理 `spec.md`（标「依据：现有行为，待确认」）并列入 `adoption.adopted_features`。
-2. **用户必审 `spec.md`** 并走 Clarify 清零；下游 `plan.md`、`cases.md`、`tasks.md` 由模型派生，用户抽查。
-3. 按任务建独立 worktree 开发，完成「合入前验证 → 合入 `dev` → `dev` 复验」后关闭任务。
+1. 先核对 `sdd.requirements_index`：未配置固定 PRD 时必须先提示用户自行判断（A 先拟轻量需求草稿 / B 直接澄清进 `spec.md` / C 补绑已有 PRD），不擅自假设；存量特性在被修改时才反向整理 `spec.md` 并列入 `adoption.adopted_features`。
+2. **用户必审 `spec.md`** 并走 Clarify 清零；L1 级小改动可采用轻量单文件 `spec.md`，L2/L3 下游 `plan.md`、`cases.md`、`tasks.md` 由模型派生、用户抽查。
+3. **上下文节流与 MCP 闭环**：脚本只执行不读源码；Clarify 确认后与合入复验前建议 `/compact`；编码遵循 Rigour MCP 四步闭环（`brief/context_scope → check_pattern → review → remember`）。
+4. 按任务建独立 worktree 开发：合入前按 `gates.scoped_checks` 执行受影响范围快检与 UI 实测（纯前端改动不触发 Rust 冷编译）→ `--no-ff` 合入 `dev` → `dev` 复验 → 关闭任务并跑 `check_stale.py`。
 
 ## 4 功能优化（变更）
 

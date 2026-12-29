@@ -78,6 +78,21 @@ docs:
 
 `entry_files` 列出不在文档根下的入口文件（如 `AGENTS.md`）。脚本会检查其中是否残留 `{{...}}`。`gates.rules_source` 指向的文件自动包含在内。
 
+## 固定需求索引与无 PRD 模式（F23，自 0.2.0 引入）
+
+- `sdd.requirements_index`（可选，默认 `""`）：固定唯一需求索引路径（如 `"docs/standards/requirements-index.md"`）。配置后：
+  - `check_docs.py` 会校验索引文件存在且状态在 `sdd.confirmed_status` 内（Q0a），并校验每份 `spec.md` 的「需求章节引用」指向该索引或索引正文里登记过的本地路径/URL（Q0b），防止绕开固定 PRD 自建需求；
+  - `check_stale.py` 自动将其纳入「AI 必读集合」预算并豁免孤儿提示。
+  - **薄索引原则**：只挂索引不挂整本大 PRD，避免上下文膨胀。
+- `sdd.requirements_mode`（可选，默认 `"auto"`）：
+  - `"auto"`：未配置 `requirements_index` 时，脚本仅输出温和提示，由 AI 向用户展示选项并由用户自行判断（补需求草稿 / 直接澄清进 spec / 补充外部 PRD 链接）；
+  - `"index"`：强制要求配置 `sdd.requirements_index`，缺失时警告；
+  - `"interactive"`：项目显式声明无独立 PRD，通过对话澄清沉淀至 spec，关闭未配索引提示。
+
+## 按受影响范围分层门禁（自 0.2.0 引入）
+
+`gates.scoped_checks`（可选列表）：为不同路径配置 `worktree_cmd`（合入前快检）与 `integration_cmd`（集成分支/CI 全量兜底），避免纯前端改动触发后端冷编译，详见 `references/workspace-git.md`。
+
 ## 需求引用检查（F3）
 
 `sdd.require_requirement_ref`（默认 `true`）：每份 `spec.md` 必须有非空的「需求章节引用」章节。只检查引用是否存在，不要求需求编号体系，也不判断引用的章节是否真实存在。设为 `false` 可关闭。
@@ -132,7 +147,7 @@ docs:
 
 默认预算是保守起点，**没有项目依据，应按项目实际调整**；设为 `0` 即不检查。
 
-**AI 必读集合**的构成：`entry_files` + `gates.rules_source` + `docs.constitution_dir` + `docs.sdd_dir`（七步流程与阶段文档路由写在这里，每步必读；其下 `templates/` 不计入）+ `budget.required_reading`。缺少 `constitution_dir`、`sdd_dir` 配置时，对应目录不计入，预算会偏小。预算超出是提示，不是错误，是否清理由用户决定。
+**AI 必读集合**的构成：`entry_files` + `gates.rules_source` + `sdd.requirements_index` + `docs.constitution_dir` + `docs.sdd_dir`（七步流程与阶段文档路由写在这里，每步必读；其下 `templates/` 不计入）+ `budget.required_reading`。缺少 `constitution_dir`、`sdd_dir` 配置时，对应目录不计入，预算会偏小。预算超出是提示，不是错误，是否清理由用户决定。
 
 ## 版本与兼容（skill_version）
 

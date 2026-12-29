@@ -111,9 +111,57 @@ for path in walk_files(root, exts=(".md",), exempt=exempt):
         if not os.path.exists(target):
             emit("警告", r, f"链接目标不存在：{link}", "导航与溯源"); count += 1
 
+def extract_links(block):
+    """提取章节正文里的 Markdown 链接或路径/URL。"""
+    refs = re.findall(r"\]\(([^)\s]+)\)|((?:https?://|\./|\.\./|[\w\-/\u4e00-\u9fa5]+/)[^\s)，。；;|]+)", block or "")
+    return list(dict.fromkeys(a or b for a, b in refs if (a or b)))
+
+
+def load_requirements_index_targets(root, idx_fp):
+    """读取固定需求索引文件，提取其自身与其中登记的所有本地路径与外部 URL 前缀。"""
+    local_paths = {os.path.abspath(idx_fp)}
+    url_prefixes = set()
+    idx_dir = os.path.dirname(idx_fp)
+    text = open(idx_fp, encoding="utf-8", errors="replace").read()
+    for link in extract_links(text):
+        target = link.split("#")[0].rstrip("/")
+        if not target:
+            continue
+        if re.match(r"^https?://", target):
+            url_prefixes.add(target)
+            continue
+        for cand in (os.path.normpath(os.path.join(idx_dir, target)), os.path.normpath(os.path.join(root, target))):
+            local_paths.add(os.path.abspath(cand))
+    return local_paths, url_prefixes
+
+
 # D8 特性目录与 SDD 级别：至少要 spec；L2 以上要 plan/tasks
 levels = sdd.get("levels", {})
 spec_glob = sdd.get("spec_dir_pattern") or d.get("spec_dir_pattern", "")
+req_index = (sdd.get("requirements_index") or "").strip()
+req_mode = (sdd.get("requirements_mode") or "auto").strip().lower()
+ok_status = set(sdd.get("confirmed_status", ["现行"]))
+idx_fp, idx_local_targets, idx_url_targets = None, set(), set()
+
+# Q0a 固定需求索引检查（配置了 sdd.requirements_index 时校验存在性与现行状态；未配置时按模式温和提示）
+if req_index:
+    cand_idx = os.path.normpath(os.path.join(root, req_index))
+    if not os.path.isfile(cand_idx):
+        emit("错误", req_index, "配置的 sdd.requirements_index 不存在：请按 assets/requirements-index.template.md 建立唯一需求索引", "references/requirements.md"); count += 1
+    else:
+        idx_fp = cand_idx
+        idx_head = "\n".join(open(idx_fp, encoding="utf-8", errors="replace").read().splitlines()[:20])
+        idx_sm = re.search(r"\|\s*状态\s*\|\s*([^|\n]+?)\s*\|", idx_head)
+        if not idx_sm:
+            emit("警告", req_index, "固定需求索引缺少「状态」元信息，无法确认是否已生效", "references/requirements.md"); count += 1
+        elif idx_sm.group(1) not in ok_status:
+            emit("警告", req_index, f"固定需求索引状态为「{idx_sm.group(1)}」，不是已确认状态{sorted(ok_status)}：确认前不得作为唯一需求依据", "references/requirements.md"); count += 1
+        idx_local_targets, idx_url_targets = load_requirements_index_targets(root, idx_fp)
+elif req_mode == "index":
+    emit("警告", ".agents/doc-governance.yml", "sdd.requirements_mode 为 index 但未配置 sdd.requirements_index：请填写需求索引路径，或改为 auto / interactive", "references/requirements.md"); count += 1
+elif sdd and req_mode == "auto" and not only:
+    emit("提示", ".agents/doc-governance.yml", "未配置 sdd.requirements_index：若项目已有固定 PRD/SRS 请登记索引；若无独立 PRD 请提示用户自行判断（先拟草稿 / 直接澄清进 spec），可设 requirements_mode: interactive", "references/requirements.md")
+
 if spec_glob:
     import fnmatch
     for base, dirs, files in os.walk(root):
@@ -158,26 +206,45 @@ if spec_glob:
                     if not re.sub(r"[\s\-\*：:]+", "", body):
                         emit("警告", f"{r}/spec.md", "「需求章节引用」为空：请填写已确认的需求章节号与链接，没有需求依据时先走需求流程", "references/requirements.md"); count += 1
             # Q2 需求依据状态：引用的本仓库文档状态必须是「现行」；外部链接无法判断，提示人工确认
-            if sdd.get("require_confirmed_requirement", True) and m:
-                refs = re.findall(r"\]\(([^)\s]+)\)|((?:https?://|\./|\.\./|[\w\-/\u4e00-\u9fa5]+/)[^\s)，。；;]+)", m.group(1))
-                links = [a or b for a, b in refs if (a or b)]
-                ok_status = set(sdd.get("confirmed_status", ["现行"]))
-                for link in dict.fromkeys(links):
-                    target = link.split("#")[0]
-                    if re.match(r"^https?://", target):
-                        emit("提示", f"{r}/spec.md", f"需求依据为外部链接，无法自动判断是否已确认，请人工确认：{target}", "references/requirements.md")
-                        continue
-                    cands = [os.path.normpath(os.path.join(base, target)), os.path.normpath(os.path.join(root, target))]
-                    fp = next((c for c in cands if os.path.isfile(c)), None)
-                    if not fp:
-                        emit("警告", f"{r}/spec.md", f"需求引用指向的文件不存在：{target}", "references/requirements.md"); count += 1
-                        continue
-                    head = "\n".join(open(fp, encoding="utf-8", errors="replace").read().splitlines()[:15])
-                    sm = re.search(r"\|\s*状态\s*\|\s*([^|\n]+?)\s*\|", head)
-                    if not sm:
-                        emit("提示", f"{r}/spec.md", f"需求依据 {target} 没有「状态」元信息，无法判断是否已确认", "references/requirements.md")
-                    elif sm.group(1) not in ok_status:
-                        emit("警告", f"{r}/spec.md", f"需求依据 {target} 状态为「{sm.group(1)}」，不是已确认状态{sorted(ok_status)}：需求确认前不得作为 spec 依据", "references/requirements.md"); count += 1
+            # Q0b 固定需求索引对齐：若项目配置了 sdd.requirements_index，spec 须引用该索引或索引内登记过的来源
+            if m:
+                links = extract_links(m.group(1))
+                matched_index = False
+                if sdd.get("require_confirmed_requirement", True):
+                    for link in links:
+                        target = link.split("#")[0].rstrip("/")
+                        if re.match(r"^https?://", target):
+                            emit("提示", f"{r}/spec.md", f"需求依据为外部链接，无法自动判断是否已确认，请人工确认：{target}", "references/requirements.md")
+                            if idx_url_targets and any(target == reg or target.startswith(reg) for reg in idx_url_targets):
+                                matched_index = True
+                            continue
+                        cands = [os.path.normpath(os.path.join(base, target)), os.path.normpath(os.path.join(root, target))]
+                        fp = next((c for c in cands if os.path.isfile(c)), None)
+                        if not fp:
+                            emit("警告", f"{r}/spec.md", f"需求引用指向的文件不存在：{target}", "references/requirements.md"); count += 1
+                            continue
+                        if idx_local_targets and os.path.abspath(fp) in idx_local_targets:
+                            matched_index = True
+                        head = "\n".join(open(fp, encoding="utf-8", errors="replace").read().splitlines()[:15])
+                        sm = re.search(r"\|\s*状态\s*\|\s*([^|\n]+?)\s*\|", head)
+                        if not sm:
+                            emit("提示", f"{r}/spec.md", f"需求依据 {target} 没有「状态」元信息，无法判断是否已确认", "references/requirements.md")
+                        elif sm.group(1) not in ok_status:
+                            emit("警告", f"{r}/spec.md", f"需求依据 {target} 状态为「{sm.group(1)}」，不是已确认状态{sorted(ok_status)}：需求确认前不得作为 spec 依据", "references/requirements.md"); count += 1
+                elif idx_fp:
+                    for link in links:
+                        target = link.split("#")[0].rstrip("/")
+                        if re.match(r"^https?://", target):
+                            if any(target == reg or target.startswith(reg) for reg in idx_url_targets):
+                                matched_index = True
+                        else:
+                            for c in (os.path.normpath(os.path.join(base, target)), os.path.normpath(os.path.join(root, target))):
+                                if os.path.abspath(c) in idx_local_targets:
+                                    matched_index = True
+                if idx_fp and not matched_index:
+                    idx_name = os.path.basename(idx_fp)
+                    if idx_name not in m.group(1) and req_index not in m.group(1):
+                        emit("警告", f"{r}/spec.md", f"「需求章节引用」未指向项目固定需求索引 {req_index} 或其中登记的来源：请从唯一需求索引引用，不绕开固定 PRD 自建需求", "references/requirements.md"); count += 1
             # Q3 Clarify：spec「需要确认」不得有未决条目（待确认）；豁免须写原因
             if sdd.get("require_clarified", True):
                 cm = re.search(r"^#{2,3}\s*[\d\.]*\s*需要确认\s*$(.*?)(?=^#{2,3}\s|\Z)", st, re.M | re.S)

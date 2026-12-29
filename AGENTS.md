@@ -44,11 +44,12 @@ Constitution → Specify → Clarify → Plan → Tasks → Implement → Valida
 
 ## 4 智能体行为约定与门禁
 
-- 以代码与本入口为准；信息缺失或冲突时在文档「需要确认」中写明，不自行假设。
-- 凡涉及项目文档新增、修改、移动、删除、拆分或功能开发/需求变更，调用 `.agents/skills/project-doc-governance/SKILL.md` 执行对应检查。
-- 交付前必跑：`pnpm check:all`、`pnpm test:rust`、`node .rigour/bin/rigour.mjs check`（改动 `apps/desktop/src-tauri/**` 时追加 `cargo clippy -p musicfree-desktop --all-targets -- -D warnings` 与 `cargo test -p musicfree-desktop --lib`）。
+- 以代码与本入口为准；信息缺失或无固定 PRD 时先提示用户自行判断，不自行假设。
+- 凡涉及项目文档新增、修改、移动、删除、拆分或功能开发/需求变更，调用 `.agents/skills/project-doc-governance/SKILL.md` 执行对应检查（校验脚本只执行取输出，不读 `scripts/*.py` 源码）。
+- **Rigour MCP 四步闭环**：调研前调 `rigour_brief` / `rigour_recall` / `rigour_context_scope` 定最小范围；新建函数或组件前调 `rigour_check_pattern`；提交前优先调 `rigour_review`（增量审校）；关闭任务前用 `rigour_remember` 沉淀高价值避坑记忆。
+- **分层门禁**：独立 worktree 合入前按 `.agents/doc-governance.yml` 的 `gates.scoped_checks` 运行受影响范围快检（纯前端改动不触发 Rust 冷编译）+ Rigour 审校；集成分支 `dev` 复验或涉及后端改动时运行 `pnpm check:all`、`pnpm test:rust`、`node .rigour/bin/rigour.mjs check`（改动 `apps/desktop/src-tauri/**` 时追加 `cargo clippy -p musicfree-desktop --all-targets -- -D warnings` 与 `cargo test -p musicfree-desktop --lib`）。
 
 ## 5 开发环境与预装
 
-- 项目级 MCP 配置见 `.mcp.json`（含 `rigour` MCP，动工前可调用 `rigour_brief` / `rigour_recall` 获取历史避坑记忆）。
-- 必备工具：`node >=22.0.0`、`pnpm >=11.0.0`、`cargo >=1.82.0`、`python >=3.11.0`（含 `pyyaml`）。
+- 项目级 MCP 配置见 `.mcp.json`（含 `rigour` MCP）；长任务建议在 Clarify 确认后与合入复验前执行 `/compact`。
+- 必备工具：`node >=22.0.0`、`pnpm >=11.0.0`、`cargo >=1.82.0`、`python >=3.11.0`（含 `pyyaml`）；多 worktree 开发建议配置共享 `CARGO_TARGET_DIR`。

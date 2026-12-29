@@ -33,6 +33,13 @@ DOC_KEYS = {
     "constitution_dir": ("0.1.0", "宪法目录，计入 AI 必读集合"),
     "sdd_dir": ("0.1.0", "SDD 流程目录，计入 AI 必读集合"),
 }
+SDD_KEYS = {
+    "requirements_index": ("0.2.0", "固定需求索引路径（已有 PRD/SRS 时配置；无独立 PRD 可留空并由用户判断）"),
+    "requirements_mode": ("0.2.0", "需求来源模式（auto / index / interactive）"),
+}
+GATE_KEYS = {
+    "scoped_checks": ("0.2.0", "按改动路径触发的受影响范围分层门禁（避免纯前端改动冷编译后端）"),
+}
 # 文档要求：(文件, 必须出现的元信息行或章节关键词, 说明)
 HEADER_FP = {
     "cases.md": [("依据 spec 指纹", "用例依据 spec 的指纹（用 check_trace.py --fingerprint 生成）")],
@@ -126,6 +133,16 @@ def main():
     for k, (since, why) in DOC_KEYS.items():
         if k not in d:
             emit("提示", ".agents/doc-governance.yml", f"docs 段缺少 `{k}`（{why}，自 {since} 引入）：缺失时 AI 必读集合统计会偏小", "references/upgrade.md")
+    sdd_cfg0 = cfg.get("sdd") or {}
+    if sdd_cfg0:
+        for k, (since, why) in SDD_KEYS.items():
+            if k not in sdd_cfg0:
+                emit("提示", ".agents/doc-governance.yml", f"sdd 段可选新字段 `{k}`（{why}，自 {since} 引入）：不需要可忽略", "references/upgrade.md")
+    g_cfg0 = cfg.get("gates") or {}
+    if g_cfg0:
+        for k, (since, why) in GATE_KEYS.items():
+            if k not in g_cfg0:
+                emit("提示", ".agents/doc-governance.yml", f"gates 段可选新字段 `{k}`（{why}，自 {since} 引入）：多模块或跨栈项目建议按需配置", "references/upgrade.md")
     if (cfg.get("git") is not None) and not (cfg.get("git") or {}).get("integration_branch"):
         emit("警告", ".agents/doc-governance.yml", "git 段缺少 integration_branch：check_worktree.py 无法运行（集成分支名各项目不同，本 skill 不假设默认值）", "references/workspace-git.md"); n += 1
 

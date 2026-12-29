@@ -81,6 +81,19 @@
 | 多个 worktree 并行 | 每个 worktree 用独立端口与数据，避免互相覆盖 |
 | 数据库迁移 | 迁移脚本随任务分支提交，验证环境用同一份脚本 |
 
+## 多技术栈 Worktree 缓存复用与分层门禁（防冷编译黑洞）
+
+新建 worktree 若每次都冷编译全仓，会消耗大量时间并拉长 AI 等待窗口导致 Prompt Cache 失效。建议在 `.agents/doc-governance.yml` 配置 `gates.scoped_checks` 按改动路径分层验证，并落实以下缓存策略：
+
+| 技术栈 | Worktree 缓存与加速策略 | 合入前（worktree 快检） | 集成分支 / CI（全量兜底） |
+| --- | --- | --- | --- |
+| **Rust** | 全局配置共享 `CARGO_TARGET_DIR`，避免每个 worktree 重编依赖 | 仅改动 Rust 时跑 `cargo clippy/test -p <crate>`；纯前端改动**跳过 Rust 编译** | `cargo fmt/clippy/test --workspace` |
+| **Java（Maven / Gradle）** | 自动复用 `~/.m2` / `~/.gradle`；**禁止在 worktree 动辄全量 `mvn clean test`** | 按受影响模块定向执行：`mvn test -pl <module> -am -Dtest=*AffectedTest` | 全模块单测 + 集成测试 + Flyway 校验 |
+| **Vue / React（pnpm / Vite）** | worktree 内执行 `pnpm install --frozen-lockfile --offline` 硬链秒装 | `vue-tsc --noEmit` / `tsc --noEmit` + 受影响逻辑单测 + Rigour 增量审校 | 生产 `vite build` + 浏览器 E2E 复验 |
+| **跨平台行尾（通用）** | 仓库根目录配置 `.gitattributes` 锁定源码与文档为 `eol=lf` | 避免 Windows 默认 `core.autocrlf=true` 触发 `cargo fmt` / Checkstyle 存量误报 | CI 校验一致 |
+
+**前后端分离双仓联调建议**：同一需求在后端仓与前端仓使用**同名特性分支**（如两端均为 `feat/<id>`），单仓先分别完成契约测试与 Mock 验证，再在联调环境用真实接口做端到端冒烟，全部通过后同步合入各自集成分支。
+
 ## 脚本能检查什么（`scripts/check_worktree.py`，只读）
 
 | 检查 | 级别 |

@@ -44,11 +44,12 @@ Constitution → Specify → Clarify → Plan → Tasks → Implement → Valida
 
 ## 3 初始开发
 
-1. 需求未确认，不进入 Specify；没有 PRD 先整理需求草稿，逐节确认。
-2. 逐个特性写 spec，**用户只需审 spec**，并走 Clarify 清零。
-3. 由 spec 派生 plan、用例、tasks；用户抽查。
-4. 纳入迭代，按任务进入 worktree 开发。
-5. 每个任务完成「合入前验证 → 合入 → 集成分支复验」后才可关闭。
+1. 先核对 `sdd.requirements_index`：已有固定 PRD/SRS 时仅读薄索引并按章节懒读；**无 PRD 时必须提示用户自行判断选择**（先拟需求草稿 / 直接澄清写入 spec / 补充外部 PRD 链接），不擅自假设。
+2. 逐个特性写 spec，**用户只需审 spec**，并走 Clarify 清零；L1 级小特性允许轻量单文件 spec。
+3. **上下文节流**：Clarify 确认后进入实现前、以及合入复验前，建议压缩上下文（`/compact`）以降低后半程缓存读取开销。
+4. 由 spec 派生 plan（前后端分离时锚定 OpenAPI 契约）、用例、tasks；用户抽查。
+5. 纳入迭代，按任务建独立 worktree 开发；编码严格走 **Rigour MCP 四步闭环**（`brief/context_scope → check_pattern → review → remember`）。
+6. 按 `gates.scoped_checks` 执行受影响范围快检与实测（UI 验收优先交轻量浏览器子智能体），再合入集成分支复验并关闭任务。
 
 ## 4 功能优化（变更）
 

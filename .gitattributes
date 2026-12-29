@@ -1,3 +1,29 @@
-# 确保 Linux Shell 脚本在 Windows 下提交与检出始终保持 LF 换行，防止 bash 报 \r 错误
+# 统一源码与文档为 LF 行尾，避免 Windows 下新建 worktree 触发 rustfmt / 格式化换行符误报
+* text=auto eol=lf
+
+*.rs text eol=lf
+*.toml text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
 *.sh text eol=lf
-Dockerfile text eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.woff2 binary

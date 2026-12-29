@@ -35,16 +35,18 @@ Constitution → Specify → Clarify → Plan → Tasks → Implement → Valida
 | --- | --- |
 | `docs/constitution/` | 工程红线、技术基线、文档规范（最高约束） |
 | `docs/sdd/` | SDD 流程、模板 |
+| `docs/standards/requirements-index.md` | 唯一需求与原型索引（如有固定 PRD 则只读此薄索引并按章懒读；无 PRD 时先提示用户选择） |
 | `docs/adr/` | 架构决策记录，只增不改 |
 | `{{模块}}/docs/` | 模块级文档 |
 
-## 4 智能体行为约定
+## 4 智能体行为约定与 Rigour MCP 闭环
 
-- 以代码与本入口为准。
-- 信息缺失或冲突时，在文档「需要确认」中写明，不自行假设。
+- 以代码与本入口为准；信息缺失或无 PRD 时先向用户提示并确认，不自行假设。
+- **Rigour MCP 四步闭环**：调研读码前先调 `rigour_brief` / `rigour_recall` / `rigour_context_scope` 定最小范围；新建函数或组件前调 `rigour_check_pattern`；提交前优先调 `rigour_review` 增量审校；任务关闭前用 `rigour_remember` 沉淀高价值避坑记忆。
+- **上下文节流**：执行 `.agents/skills/project-doc-governance/scripts/*.py` 获取结果，不读取脚本源码；长任务在 Clarify 确认后与合入复验前建议执行 `/compact`。
 - 修改文档路径时同步修复引用，并全仓库检索旧路径。
 
 ## 5 开发环境与预装
 
 - 项目级 MCP 配置见 `{{MCP 配置文件}}`。
-- {{必装工具与版本}}。
+- {{必装工具与版本}}（建议配置 `.gitattributes` 统一源码与文档为 LF；多 worktree 场景复用语言编译缓存）。

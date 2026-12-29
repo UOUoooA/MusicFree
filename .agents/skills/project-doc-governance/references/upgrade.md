@@ -78,6 +78,7 @@ skill_version: 0.1.0
 | --- | --- | --- |
 | 配置缺 `skill_version` | 需用户确认 | 确认对齐后写入当前版本（写入即声明已对齐） |
 | 配置缺 `adoption`、`trace`、`git`、`budget`、`stale`、`collab`、`gates.require_builtin_rules`、`docs.constitution_dir`、`docs.sdd_dir` | 可直接补 | 参考 `assets/doc-governance.example.yml`；不用的功能可不配 |
+| `sdd` 段缺 `requirements_index` / `requirements_mode`、`gates` 段缺 `scoped_checks`（0.2.0 可选） | 可直接补 | 有固定 PRD 时配 `requirements_index`，无独立 PRD 可留空保持 `auto` 或设 `interactive`；多栈/多模块项目按需配 `scoped_checks` |
 | `git` 段缺 `integration_branch` | 需用户确认 | 填集成分支名，**不要猜**，各项目不同 |
 | spec 验收标准没有 `AC-n` 编号 | 需用户确认 | **属 C2 级变更**：下游用例、plan、tasks 的绑定会变，按 `change-mechanism.md` 只改被绑定条目 |
 | plan 缺「约束声明」 | 需用户确认 | 逐条写适用红线与如何不违反，或写「已核对，无适用红线」，**不得留空**；内容由用户抽查 |

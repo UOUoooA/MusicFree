@@ -136,12 +136,13 @@ def main():
 
         # 1 孤儿（特性目录内的核心文档靠目录约定读取，不按引用判定；已废止的由第 2 项报告）
         core = {"spec.md", "plan.md", "tasks.md", "cases.md"}
+        req_idx_rel = ((cfg.get("sdd") or {}).get("requirements_index") or "").strip().replace("\\", "/")
         for d in cand:
             if os.path.basename(d) in core and feature_of(root, d, cfg):
                 continue
             if is_deprecated(header_status(read(d))):
                 continue
-            if os.path.basename(d) in PROCESS_ARTIFACTS or os.path.basename(d).endswith("唯一依据索引.md"):
+            if os.path.basename(d) in PROCESS_ARTIFACTS or os.path.basename(d).endswith("唯一依据索引.md") or (req_idx_rel and rel(root, d) == req_idx_rel):
                 continue
             if not refs.get(d):
                 emit("提示", rel(root, d), "疑似孤儿：全仓库零引用（入口、索引、ADR、模板已排除）；请确认是否仍有人读取", "references/cleanup.md")
@@ -234,7 +235,8 @@ def main():
     mreq = bd.get("max_required_reading_chars") or 0
     if mreq:
         req = set()
-        for e in (cfg.get("entry_files") or []) + [(cfg.get("gates") or {}).get("rules_source", "")] + list(bd.get("required_reading") or []):
+        req_idx_cfg = ((cfg.get("sdd") or {}).get("requirements_index") or "").strip()
+        for e in (cfg.get("entry_files") or []) + [(cfg.get("gates") or {}).get("rules_source", ""), req_idx_cfg] + list(bd.get("required_reading") or []):
             if e and os.path.isfile(os.path.join(root, e)): req.add(os.path.join(root, e))
         dcfg = cfg.get("docs") or {}
         for key in ("constitution_dir", "sdd_dir"):          # 宪法目录 + 七步流程目录（阶段文档路由写在这里，每步必读）
