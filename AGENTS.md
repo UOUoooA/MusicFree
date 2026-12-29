@@ -1,47 +1,54 @@
-# MusicFree AI 协作与开发指引
+# MusicFree 智能体入口（唯一事实源）
 
-本文件供 **反重力 IDE（Antigravity）** 与 **Codex CLI** 共同读取，用于统一团队的日常开发流程与底线约束。
+> 本文件是所有智能体与开发者的唯一入口。规则正文在 `docs/constitution/`，工作流在 `docs/sdd/workflow.md`。不要在其他位置复制规则。
+> 规则用英文命令句书写，便于 Rigour 识别；改动措辞会改变规则 id，须同步 `rigour.yml` 的 `rules:`。
 
----
+## 0 内置规则（project-doc-governance，必加，措辞不得改动）
 
-## 1. 最高工程基准
+> 以下规则由 `project-doc-governance` 提供，唯一来源 `.agents/skills/project-doc-governance/assets/builtin-rules.yml`。**逐字写入，不得改措辞**。
 
-- 项目完整架构约束、技术栈锁定与 CI/CD 规范见 **[`.specify/memory/constitution.md`](./.specify/memory/constitution.md)**。
-- 任何代码改动不得违背宪法原则；如确需突破约束（如新增框架或跨层调用），必须先向开发者书面说明并获得明确批准。
+- Never create a `reviews/`, `changes/` or `archive/` directory under any documentation root.
+- Never create or keep a file named `CHANGELOG.md` under any documentation root.
+- Never commit a file containing a merge conflict marker line starting with `<<<<<<<` or `>>>>>>>`.
+- Never put a version number or a date in the file name of a `.md` document.
+- Never add a new `.md` file outside `docs/` and the directories defined in `docs/constitution/03-文档规范.md`.
+- Always confirm or update `spec.md` before changing behaviour.
+- Always commit a spec change and the matching code change together.
+- Never bypass the commit hook with `--no-verify`.
+- Always use one worktree and one branch per task.
 
----
+## 1 项目红线（摘要，详表见 `docs/constitution/01-工程红线.md`）
 
-## 2. 团队开发“红绿灯”分级（避免流程过重）
+- Never use `unwrap()`, `expect()`, `dbg!`, `todo!` or `println!` in production Rust code under `apps/server/src/` or `crates/`.
+- Never write SQL queries or `SELECT *` inside `apps/server/src/routes/`.
+- Never enable Gzip compression on binary, audio or SSE responses outside `CompressJsonAndTextOnly` in `apps/server/src/lib.rs`.
+- Never call raw `fetch(` directly inside `apps/desktop/src/components/`.
+- Never add `tailwindcss`, `redux`, `zustand`, `react-router`, `eslint` or `diesel` dependencies without an approved ADR.
+- Never update `apps/server/migrations/sqlite/` without adding the matching migration in `apps/server/migrations/postgres/`.
+- Never commit real `.env` files, private keys, JWT secrets or database files to git.
+- Never push daily development changes directly to `main` branch.
 
-按改动规模选择对应方式，**不要一刀切**：
+## 2 SDD 工作流
 
-- 🟢 **小改动（直接改，不走方案流程）**
-  - 适用：改文案、微调样式、修单文件小 Bug、补注释或小幅重构。
-  - 做法：直接说明需求让 AI 修改，改完遵守宪法底线并跑对应自检即可。
-- 🟡 **常规功能与跨文件改动（推荐 2 步极简流程）**
-  - 适用：新增接口、新增页面/组件、涉及前后端联调、修改 2 个以上核心文件。
-  - 做法：
-    1. 发送 **`/dev-design <一句话需求>`**（Codex CLI 用 `$dev-design`）：AI 只出精简方案并停下汇报，不改代码；
-    2. 确认方案没问题后，发送 **`/dev-go`**（Codex CLI 用 `$dev-go`）：AI 按清单编码并跑通门禁自检。
-- 🔴 **跨模块大重构 / 复杂架构设计（完整 Spec Kit 流程）**
-  - 适用：大型多阶段功能、核心数据模型或播放引擎大改。
-  - 做法：按需分步调用 `/speckit-specify` → `/speckit-clarify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-implement`。
+Constitution → Specify → Clarify → Plan → Tasks → Implement → Validate，详见 [docs/sdd/workflow.md](docs/sdd/workflow.md)；当前项目接入阶段为 **B（老项目中途接入）**，仅对纳入规范的新增/改动特性执行完整闭环。
 
----
+## 3 文档地图
 
-## 3. 高频红线速查（摘要）
+| 位置 | 用途 |
+| --- | --- |
+| `docs/constitution/` | 工程红线、技术基线、文档规范（最高约束） |
+| `docs/sdd/` | SDD 七步流程与模板 |
+| `docs/adr/` | 架构决策记录，只增不改 |
+| `docs/specs/` | 按特性隔离的 `spec.md` / `plan.md` / `tasks.md` / `cases.md` |
+| `docs/ARCHITECTURE.md` 等 | 既有参考手册（与宪法冲突时以宪法为准） |
 
-1. **绝不擅自新增未锁定生态**：不引入 ORM、Tailwind CSS、Redux/Zustand、React Router、ESLint 或 Vitest/Jest。
-2. **后端四层单向依赖**：`middleware/` → `routes/` → `services/` → `repositories/`，禁止在 `routes/` 写 SQL，禁止新增 `routes` 直连 `repositories`。
-3. **Rust 零崩溃零警告**：生产代码严禁 `.unwrap()`、`.expect()`、`dbg!()`、`todo!()`、`println!`；SQL 严禁 `SELECT *` 与字符串拼接；表变更须同步 SQLite 与 PostgreSQL 双份迁移。
-4. **前端与原生桥接收敛**：业务网络请求统一走 `apps/desktop/src/lib/api.ts`，Tauri 原生音频/下载能力统一走 `apps/desktop/src/lib/audioEngine.ts`（并兼容纯 Web 预览不报错）。
-5. **分支与版本保护**：日常改动仅合入 `dev`，绝不直接向 `main` 盲推；变更桌面版本号时必须同步修改根 `Cargo.toml`、`tauri.conf.json`、`apps/desktop/src/lib/version.ts`。
+## 4 智能体行为约定与门禁
 
----
+- 以代码与本入口为准；信息缺失或冲突时在文档「需要确认」中写明，不自行假设。
+- 凡涉及项目文档新增、修改、移动、删除、拆分或功能开发/需求变更，调用 `.agents/skills/project-doc-governance/SKILL.md` 执行对应检查。
+- 交付前必跑：`pnpm check:all`、`pnpm test:rust`、`node .rigour/bin/rigour.mjs check`（改动 `apps/desktop/src-tauri/**` 时追加 `cargo clippy -p musicfree-desktop --all-targets -- -D warnings` 与 `cargo test -p musicfree-desktop --lib`）。
 
-## 4. 交付前必跑门禁
+## 5 开发环境与预装
 
-- 通用检查：`pnpm check:all`、`pnpm test:rust`、`node .rigour/bin/rigour.mjs check`（Rigour 质检，禁止私自修改 `rigour.yml` 放宽规则）
-- 改动 `apps/desktop/src-tauri/**` 时追加：
-  - `cargo clippy -p musicfree-desktop --all-targets -- -D warnings`
-  - `cargo test -p musicfree-desktop --lib`
+- 项目级 MCP 配置见 `.mcp.json`（含 `rigour` MCP，动工前可调用 `rigour_brief` / `rigour_recall` 获取历史避坑记忆）。
+- 必备工具：`node >=22.0.0`、`pnpm >=11.0.0`、`cargo >=1.82.0`、`python >=3.11.0`（含 `pyyaml`）。

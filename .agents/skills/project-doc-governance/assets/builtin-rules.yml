@@ -1,0 +1,60 @@
+# project-doc-governance 内置 Rigour 规则（唯一来源）
+#
+# 使用本 skill 的项目必须在规则源文件（默认 AGENTS.md）里包含这些规则；check_rigour_sync.py 会检查是否缺失。
+# 规则文本与 Rigour 的规则 id 绑定：**改一个字，id 就变**，所有已接入项目都要重新运行 `rigour rules` 登记。
+# 因此：改措辞 = 不兼容变更，须升 skill 版本并在 references/release-notes.md 里写明；要新增规则只增编号，不改旧条。
+#
+# 占位写法：`<docs.roots>` 这类占位**不带反引号**，展开时统一加反引号并补尾斜杠，避免展开后出现双反引号。
+# layer：A 字面匹配（路径由 skill 规定，对所有项目生效，可硬拦）
+#        B 路径依赖项目（rule 里用 <占位> 表示，由 expand 按项目配置展开成具体路径；展开后可字面匹配）
+#        C 流程类（点不到具体文件或代码，Rigour 只能 ask-agent，**不能硬拦**，需 git hook 或 CI 配合）
+# since：引入该规则的 skill 版本
+version: 1
+rules:
+  - id: G-01
+    layer: A
+    since: "0.1.0"
+    rule: "Never create a `reviews/`, `changes/` or `archive/` directory under any documentation root."
+    why: "评审报告不落盘、变更历史归 git"
+  - id: G-02
+    layer: A
+    since: "0.1.0"
+    rule: "Never create or keep a file named `CHANGELOG.md` under any documentation root."
+    why: "项目文档不留变更记录"
+  - id: G-03
+    layer: A
+    since: "0.1.0"
+    rule: "Never commit a file containing a merge conflict marker line starting with `<<<<<<<` or `>>>>>>>`."
+    why: "冲突标记不得提交"
+  - id: G-04
+    layer: A
+    since: "0.1.0"
+    rule: "Never put a version number or a date in the file name of a `.md` document."
+    why: "文件名不带版本号和日期，版本由 git 承担"
+  - id: G-05
+    layer: B
+    since: "0.1.0"
+    rule: "Never add a new `.md` file outside <docs.roots> and the directories defined in <docs.doc_standard_file>."
+    why: "文档目录受文档规范约束"
+    expand: ["docs.roots", "docs.doc_standard_file"]
+  - id: G-07
+    layer: C
+    since: "0.1.0"
+    rule: "Always confirm or update `spec.md` before changing behaviour."
+    why: "入口只有 spec；改行为先改 spec"
+  - id: G-08
+    layer: C
+    since: "0.1.0"
+    rule: "Always commit a spec change and the matching code change together."
+    why: "spec 与代码同一次提交，保证验证对象一致"
+  - id: G-09
+    layer: C
+    since: "0.1.0"
+    rule: "Never bypass the commit hook with `--no-verify`."
+    why: "提交前红线检查不得绕过；硬拦需 git hook"
+  - id: G-10
+    layer: C
+    since: "0.1.0"
+    rule: "Always use one worktree and one branch per task."
+    why: "一任务一 worktree，验证对象是具体提交"
+# 注：编号 G-06 保留不用（曾考虑「不得弱化 rigour.yml」，与 Rigour 自带的 protected_paths 重复，改由配置承担）。

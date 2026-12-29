@@ -1,0 +1,84 @@
+# project-doc-governance 项目配置（MusicFree 老项目中途接入 · 阶段 B）
+skill_version: 0.1.0
+
+adoption:
+  mode: "B"
+  adopted_features: []
+
+docs:
+  roots: ["docs"]
+  constitution_dir: "docs/constitution"
+  sdd_dir: "docs/sdd"
+  adr_dir: "docs/adr"
+  doc_standard_file: "docs/constitution/03-文档规范.md"
+  meta_header_fields: ["状态", "更新日期", "负责人"]
+  meta_header_overrides:
+    adr: ["状态", "日期"]
+  allowed_subdirs: []
+  forbidden_dirs: ["reviews", "changes", "archive"]
+  forbidden_name_patterns: ["CHANGELOG.md"]
+  exempt_dirs: []
+  residue_patterns: []
+
+entry_files: ["AGENTS.md"]
+
+split:
+  max_lines: 300
+  max_h2_sections: 12
+
+sdd:
+  spec_dir_pattern: "docs/specs/*"
+  require_requirement_ref: true
+  require_clarified: true
+  require_plan_redline_statement: true
+  require_confirmed_requirement: true
+  confirmed_status: ["现行"]
+  spec_required_sections: ["验收标准", "非目标", "需要确认"]
+  plan_required_sections: ["架构", "数据模型", "接口", "权限", "失败处理", "页面与路由", "组件与状态", "异常与空态"]
+  tasks_required_fields: ["目标", "验收", "依赖", "状态"]
+
+gates:
+  rules_source: "AGENTS.md"
+  require_builtin_rules: true
+  rule_pattern: ""
+  identifier_pattern: ""
+  gate_config: "rigour.yml"
+  protected_files: ["rigour.yml", "AGENTS.md", "docs/constitution/01-工程红线.md"]
+
+preinstall:
+  mcp_config: ".mcp.json"
+  required_mcp: ["rigour"]
+  forbidden_mcp_patterns: []
+  required_tools:
+    node: ">=22.0.0"
+    pnpm: ">=11.0.0"
+    cargo: ">=1.82.0"
+    python: ">=3.11.0"
+  env_vars: []
+  manual_checks: []
+  skills_dir: ".agents/skills"
+  required_skills: ["project-doc-governance"]
+
+trace:
+  enabled: true
+  ac_pattern: "AC-\\d+"
+
+git:
+  integration_branch: "dev"
+  merge_strategy: "no-ff"
+  task_branch_prefix: ""
+
+budget:
+  max_docs_per_feature: 8
+  max_required_reading_chars: 30000
+  max_docs_total: 0
+  max_total_chars: 0
+  required_reading: []
+
+stale:
+  unchanged_days: 180
+
+collab:
+  spec_owner_only: true
+  require_owner: true
+  check_commit_message: false

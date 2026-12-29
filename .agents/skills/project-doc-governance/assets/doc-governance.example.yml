@@ -1,0 +1,84 @@
+# project-doc-governance 项目配置示例
+# 复制到仓库的 .agents/doc-governance.yml，按项目修改。未列出的项使用脚本默认值。
+# 路径一律相对仓库根，使用 / 分隔。
+skill_version: 0.1.0                    # 本配置按哪一版 skill 对齐；写入即声明已对齐，见 references/upgrade.md
+
+adoption:
+  mode: "A"                             # 接入阶段：A 从零 / B 中途 / C 仅文档；见 references/adoption-modes.md
+  adopted_features: []                  # mode=B 时：已纳入规范的特性目录名；只对它们强制追溯，其余不告警
+
+docs:
+  roots: ["docs"]                       # 文档根目录列表；支持前缀路径，如 "docs"、"module-a/docs"
+  constitution_dir: "docs/constitution"  # 宪法目录（红线、技术基线、文档规范）；计入 AI 必读集合
+  sdd_dir: "docs/sdd"                    # SDD 流程目录（七步流程与阶段文档路由）；计入 AI 必读集合，其下 templates/ 除外
+  adr_dir: "docs/adr"                    # 架构决策记录目录
+  doc_standard_file: "docs/standard.md" # 项目自己的文档规范文件；提醒时作为依据引用，skill 不复制其内容
+  meta_header_fields: ["状态", "更新日期"]  # 文档开头元信息表必须出现的字段；设为 [] 表示不检查
+  meta_header_overrides: {}             # 按路径片段单独指定元信息字段，例：{adr: ["状态", "日期"]}
+  allowed_subdirs: []                   # 允许的文档目录类型；[] 表示不限制
+  forbidden_dirs: ["changes", "archive"]       # 出现即报错的目录名（历史应归版本库）
+  forbidden_name_patterns: ["CHANGELOG.md"]    # 出现即报错的文件名通配
+  exempt_dirs: []                       # 不按文档检查的目录（交付资产、脚本等）
+  residue_patterns: []                  # 正文中出现即提示的历史叙述正则
+
+entry_files: ["AGENTS.md"]              # 不在文档根下、但要检查残留占位符的入口文件
+
+split:
+  max_lines: 300                        # 单文档超过此行数建议拆分
+  max_h2_sections: 12                   # 二级标题超过此数量建议拆分
+
+sdd:                                    # 不使用 SDD 可整段删除
+  spec_dir_pattern: "docs/specs/*"      # 特性目录通配（只匹配这一层）
+  require_requirement_ref: true         # spec 必须有非空的「需求章节引用」；设为 false 关闭
+  require_clarified: true               # spec「需要确认」有「待确认」条目时警告（Clarify 未完成，不得进入 Plan）
+  require_plan_redline_statement: true  # plan 必须有「约束声明」（适用红线，无则写「已核对，无适用红线」）
+  require_confirmed_requirement: true   # spec 引用的本仓库需求文档，状态必须为已确认；外部链接只提示人工确认
+  confirmed_status: ["现行"]            # 视为已确认的状态值
+  spec_required_sections: []            # spec.md 应出现的关键词
+  plan_required_sections: []            # plan.md 应出现的关键词；按项目类型取自 references/profiles/
+  tasks_required_fields: []             # tasks.md 应出现的关键词
+
+gates:                                  # 不使用 Rigour 可整段删除
+  rules_source: "AGENTS.md"             # 团队书面规则所在文件
+  require_builtin_rules: true           # 规则源必须逐字包含 skill 的内置 Rigour 规则（assets/builtin-rules.yml）；缺失报错
+  rule_pattern: ""                      # 匹配规则行的正则，第 1 个捕获组为规则原文；空=默认（- Never/Always/Every/Must 开头）
+  identifier_pattern: ""                # 判定规则「点名了具体标识符」的正则；空=默认（反引号包裹的内容）
+  gate_config: "rigour.yml"             # Rigour 配置文件（含 rules: 映射，每项带 rule 原文）
+  protected_files: []                   # 应存在的受保护文件
+
+preinstall:                             # 不检查预装可整段删除
+  mcp_config: ".mcp.json"
+  required_mcp: []                      # 必须出现的 MCP server 名
+  forbidden_mcp_patterns: []            # 禁止出现的 MCP server 名正则
+  required_tools: {}                    # 命令名: 版本。"22.13.0" 精确，">=0.0.0" 只查已安装
+  # 精确版本且脚本读不到时，可为该工具配置探测方式（不启动进程），例：
+  #   mytool: {version: "1.2.3", probe: {from: "file", file: "VERSION", regex: "(\\d+\\.\\d+\\.\\d+)"}}
+  #   from 取 "path"（从可执行文件路径匹配）或 "file"（读可执行文件同目录下的文件）
+  env_vars: []                          # 建议设置的环境变量（缺失仅提示）
+  manual_checks: []                     # 脚本无法判定、需人工确认的事项
+  skills_dir: ".agents/skills"
+  required_skills: []                   # 必须存在的 skill 目录名
+
+trace:                                  # 追溯与变更检查（check_trace.py）
+  enabled: true                         # mode=C 时自动忽略
+  ac_pattern: "AC-\\d+"                 # 验收标准编号格式
+
+git:                                    # 工作区与 git 检查（check_worktree.py）；不使用可整段删除
+  integration_branch: ""                # 集成分支名，必填，本 skill 不假设默认值
+  merge_strategy: "no-ff"               # 合入方式，仅用于提示
+  task_branch_prefix: ""                # 任务分支前缀，空表示不限制
+
+budget:                                 # 规模预算（check_stale.py）；设为 0 或删除该项表示不检查。默认值是保守起点，项目应按实际调整
+  max_docs_per_feature: 8               # 每个特性目录的文档数上限
+  max_required_reading_chars: 30000     # AI 必读集合（入口 + 宪法目录 + required_reading）字符数上限
+  max_docs_total: 0                     # 文档总数上限，0=不检查
+  max_total_chars: 0                    # 文档总字符数上限，0=不检查
+  required_reading: []                  # 除入口与宪法外，每次开发都要读的文件
+
+stale:
+  unchanged_days: 180                   # 超过多少天未修改且无人引用，作为「长期未动」弱线索；0=关闭
+
+collab:                                 # 多人协作（references/collaboration.md）
+  spec_owner_only: true                 # spec 只由特性负责人修改，其他人通过 PR 评论或「需要确认」提意见；团队不适用可关闭
+  require_owner: true                   # spec 元信息「负责人」必须非空（check_docs.py）
+  check_commit_message: false           # 提交说明须含任务编号（check_worktree.py，只提示，默认关闭）

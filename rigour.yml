@@ -27,8 +27,8 @@ gates:
     max_files_changed_per_cycle: 10
     protected_paths:
       - .github/**
-      - .specify/memory/constitution.md
-      - docs/**
+      - AGENTS.md
+      - docs/constitution/**
       - rigour.yml
   context:
     enabled: true
@@ -325,8 +325,6 @@ ignore:
   - dist/**
   - apps/desktop/dist/**
   - apps/desktop/src-tauri/gen/**
-  - specs/**
-  - .specify/**
   - .agents/**
   - venv/**
   - .venv/**
@@ -339,3 +337,55 @@ ignore:
   - vendor/**
 preset: api
 paradigm: functional
+rules:
+  701054356f:
+    mode: stop
+    rule: "Never create a `reviews/`, `changes/` or `archive/` directory under any documentation root."
+  d7910f0aa2:
+    mode: stop
+    rule: "Never create or keep a file named `CHANGELOG.md` under any documentation root."
+  ad6ee4f926:
+    mode: stop
+    rule: "Never commit a file containing a merge conflict marker line starting with `<<<<<<<` or `>>>>>>>`."
+  a3208ce17b:
+    mode: stop
+    rule: "Never put a version number or a date in the file name of a `.md` document."
+  ff50deee51:
+    mode: stop
+    rule: "Never add a new `.md` file outside `docs/` and the directories defined in `docs/constitution/03-文档规范.md`."
+  de9f4a77dc:
+    mode: stop
+    rule: "Always confirm or update `spec.md` before changing behaviour."
+  36a684ea6a:
+    mode: stop
+    rule: "Always commit a spec change and the matching code change together."
+  d8597febe4:
+    mode: stop
+    rule: "Never bypass the commit hook with `--no-verify`."
+  367555e224:
+    mode: stop
+    rule: "Always use one worktree and one branch per task."
+  fa59f63005:
+    mode: stop
+    rule: "Never use `unwrap()`, `expect()`, `dbg!`, `todo!` or `println!` in production Rust code under `apps/server/src/` or `crates/`."
+  08dd254f2f:
+    mode: stop
+    rule: "Never write SQL queries or `SELECT *` inside `apps/server/src/routes/`."
+  48301eead4:
+    mode: stop
+    rule: "Never enable Gzip compression on binary, audio or SSE responses outside `CompressJsonAndTextOnly` in `apps/server/src/lib.rs`."
+  3fdba35c5c:
+    mode: stop
+    rule: "Never call raw `fetch(` directly inside `apps/desktop/src/components/`."
+  f69c76d498:
+    mode: stop
+    rule: "Never add `tailwindcss`, `redux`, `zustand`, `react-router`, `eslint` or `diesel` dependencies without an approved ADR."
+  1ce7a15750:
+    mode: stop
+    rule: "Never update `apps/server/migrations/sqlite/` without adding the matching migration in `apps/server/migrations/postgres/`."
+  f10b964b62:
+    mode: stop
+    rule: "Never commit real `.env` files, private keys, JWT secrets or database files to git."
+  36131690ed:
+    mode: stop
+    rule: "Never push daily development changes directly to `main` branch."
