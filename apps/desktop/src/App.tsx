@@ -43,7 +43,6 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  Trash2,
   Upload,
   User,
   Volume2,
@@ -58,6 +57,7 @@ import { DownloadsView, type ActiveDownloadTask } from './components/DownloadsVi
 import { DownloadTrackButton } from './components/DownloadTrackButton';
 import { HistoryView } from './components/HistoryView';
 import { PlaylistView } from './components/PlaylistView';
+import { QueueDrawer, type PlayMode } from './components/QueueDrawer';
 import { UpdateModal } from './components/UpdateModal';
 import {
   api,
@@ -107,9 +107,6 @@ import {
 
 /** 主舞台视图标签联合类型（歌词改为独立覆盖浮层，新增真实歌手主页与下载管理） */
 type Tab = 'discover' | 'search' | 'artist' | 'playlists' | 'favorites' | 'history' | 'downloads' | 'ai' | 'backend';
-
-/** 播放器循环与随机模式 */
-type PlayMode = 'loop' | 'single' | 'shuffle';
 
 /** 支持的音源筛选定义 */
 const ALL_SOURCES: { id: MusicSource; label: string }[] = [
@@ -518,7 +515,7 @@ export default function App() {
     return () => window.removeEventListener('click', onGlobalClick);
   }, [accountMenuOpen]);
 
-  /** 全局快捷键（Ctrl+K 搜索，Space 播放/暂停，Esc 关闭浮层；隐藏管理员应急热键 Ctrl+Shift+Alt+N） */
+  /** 全局快捷键（Ctrl+K 搜索，Space 播放/暂停，Q 开关队列，Esc 关闭浮层；隐藏管理员应急热键 Ctrl+Shift+Alt+N） */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === 'n') {
@@ -534,6 +531,10 @@ export default function App() {
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       } else if (e.key === 'Escape') {
+        // 队列内搜索框聚焦时交由搜索框自身优先清空/收起搜索，不误关抽屉
+        if ((e.target as HTMLElement | null)?.closest('.qd-search-input')) {
+          return;
+        }
         setPickerTrack(null);
         setQueueOpen(false);
         setLyricsOpen(false);
@@ -541,7 +542,11 @@ export default function App() {
       } else if (
         e.code === 'Space' &&
         !modalBlockingSpaceRef.current &&
-        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          (e.target instanceof HTMLElement && e.target.isContentEditable)
+        )
       ) {
         e.preventDefault();
         const audio = audioRef.current;
@@ -549,6 +554,20 @@ export default function App() {
           if (audio.paused) audio.play().catch(() => {});
           else audio.pause();
         }
+      } else if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'q' &&
+        !modalBlockingSpaceRef.current &&
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          (e.target instanceof HTMLElement && e.target.isContentEditable)
+        )
+      ) {
+        e.preventDefault();
+        setQueueOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1008,6 +1027,127 @@ export default function App() {
       if (dir) showToast(`已打开下载目录：${dir}`);
     } catch (err) {
       showToast(typeof err === 'string' ? err : '无法打开下载目录');
+    }
+  };
+
+  /** 安全清空播放队列并干净重置音频元素（避免触发空 src 报错） */
+  const handleClearQueue = useCallback(() => {
+    flushPlayHistory(false);
+    playSessionRef.current = null;
+    preloadedNextKeyRef.current = null;
+    setPlaylist([]);
+    setCurrentIndex(-1);
+    setLyrics([]);
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaying(false);
+    setBuffering(false);
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+  }, [flushPlayHistory]);
+
+  /** 拖拽调整播放队列顺序，精准同步当前播放下标且不中断音频流 */
+  const handleReorderQueue = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= playlist.length ||
+      toIndex >= playlist.length
+    ) {
+      return;
+    }
+    const nextList = [...playlist];
+    const [moved] = nextList.splice(fromIndex, 1);
+    if (!moved) return;
+    nextList.splice(toIndex, 0, moved);
+
+    setPlaylist(nextList);
+    setCurrentIndex((cur) => {
+      if (cur === fromIndex) return toIndex;
+      if (fromIndex < cur && toIndex >= cur) return cur - 1;
+      if (fromIndex > cur && toIndex <= cur) return cur + 1;
+      return cur;
+    });
+    preloadedNextKeyRef.current = null;
+  };
+
+  /** 将指定曲目无打断插队至下一首播放 */
+  const handleMoveQueueTrackNext = (index: number) => {
+    if (index < 0 || index >= playlist.length) return;
+    const targetTrack = playlist[index];
+    if (!targetTrack) return;
+    if (currentIndex < 0) {
+      handleReorderQueue(index, 0);
+      showToast(`已移至队首：《${targetTrack.title}》`);
+      return;
+    }
+    if (index === currentIndex || index === currentIndex + 1) return;
+    const toIndex = index < currentIndex ? currentIndex : currentIndex + 1;
+    handleReorderQueue(index, toIndex);
+    showToast(`已设为下一首播放：《${targetTrack.title}》`);
+  };
+
+  /** 从播放队列移除单曲（移除当前播放曲目时自动上报历史并顺延衔接下一首） */
+  const handleRemoveQueueTrack = (index: number) => {
+    if (index < 0 || index >= playlist.length) return;
+    const removed = playlist[index];
+    const nextList = playlist.filter((_, i) => i !== index);
+
+    if (index !== currentIndex) {
+      setPlaylist(nextList);
+      if (index < currentIndex) {
+        setCurrentIndex((cur) => cur - 1);
+      }
+      preloadedNextKeyRef.current = null;
+      if (removed) {
+        showToast(`已从队列移除：《${removed.title}》`);
+      }
+      return;
+    }
+
+    if (nextList.length === 0) {
+      handleClearQueue();
+      return;
+    }
+
+    const nextIdx = Math.min(index, nextList.length - 1);
+    const nextTrack = nextList[nextIdx];
+    if (playing) {
+      playTrackList(nextList, nextIdx);
+      return;
+    }
+
+    flushPlayHistory(false);
+    playSessionRef.current = nextTrack ? { track: nextTrack, maxTimeSec: 0, reported: false } : null;
+    preloadedNextKeyRef.current = null;
+    setPlaylist(nextList);
+    setCurrentIndex(nextIdx);
+    setLyrics([]);
+    setCurrentTime(0);
+    setDuration(nextTrack?.duration_ms ? nextTrack.duration_ms / 1000 : 0);
+    setBuffering(false);
+    const audio = audioRef.current;
+    if (audio && nextTrack) {
+      const localFilename = downloadedFilenameById.get(nextTrack.id);
+      audio.pause();
+      audio.src = resolvePlayableAudioUrl(nextTrack, localFilename);
+    }
+    if (nextTrack) {
+      api
+        .lyric(nextTrack.source, nextTrack.source_id)
+        .then((lr) => {
+          if (lr.code === 0 && lr.data) {
+            setLyrics(parseLrc(lr.data.lrc, lr.data.tlyric));
+          }
+        })
+        .catch(() => {
+          /* 无同步歌词时忽略 */
+        });
     }
   };
 
@@ -2175,74 +2315,44 @@ export default function App() {
             </section>
           )}
 
-          {/* 右侧滑出：当前播放队列抽屉 */}
-          {queueOpen && (
-            <aside className="queue-drawer">
-              <div className="qd-head">
-                <div className="section-heading">
-                  播放队列 <span className="mono muted-count">{playlist.length}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {playlist.length > 0 && (
-                    <button
-                      className="icon-btn"
-                      title="清空队列"
-                      onClick={() => {
-                        setPlaylist([]);
-                        setCurrentIndex(-1);
-                        if (audioRef.current) {
-                          audioRef.current.pause();
-                          audioRef.current.src = '';
-                        }
-                        setPlaying(false);
-                      }}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
-                  <button className="icon-btn" onClick={() => setQueueOpen(false)} title="关闭">
-                    <X size={16} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="qd-list">
-                {playlist.length === 0 ? (
-                  <div className="empty-desc" style={{ padding: '40px 14px', textAlign: 'center' }}>
-                    播放队列为空
-                  </div>
-                ) : (
-                  playlist.map((t, i) => {
-                    const isCur = i === currentIndex;
-                    return (
-                      <div
-                        key={`${t.id}-${i}`}
-                        className={`qd-item ${isCur ? 'active' : ''}`}
-                        onClick={() => playTrackList(playlist, i)}
-                      >
-                        <div className="qd-idx">
-                          {isCur && playing ? (
-                            <span className="eq-bars">
-                              <i />
-                              <i />
-                              <i />
-                            </span>
-                          ) : (
-                            <span className="mono">{String(i + 1).padStart(2, '0')}</span>
-                          )}
-                        </div>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div className="t-name">{t.title}</div>
-                          <div className="t-sub">{t.artists}</div>
-                        </div>
-                        <span className="mono qd-time">{formatMs(t.duration_ms)}</span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </aside>
-          )}
+          {/* 右侧悬浮曜石毛玻璃播放队列抽屉 */}
+          <QueueDrawer
+            open={queueOpen}
+            playlist={playlist}
+            currentIndex={currentIndex}
+            playing={playing}
+            buffering={buffering}
+            playMode={playMode}
+            currentTime={currentTime}
+            duration={duration}
+            favIdSet={favIdSet}
+            downloadedIds={downloadedIds}
+            quickStartFavoriteCount={favoriteTracks.length}
+            canQuickStartDiscover={(discoverData?.quick_picks?.length ?? 0) > 0}
+            onClose={() => setQueueOpen(false)}
+            onPlayAt={(idx) => playTrackList(playlist, idx)}
+            onTogglePlay={togglePlay}
+            onCyclePlayMode={cyclePlayMode}
+            onMoveToNext={handleMoveQueueTrackNext}
+            onReorder={handleReorderQueue}
+            onRemoveAt={handleRemoveQueueTrack}
+            onClear={handleClearQueue}
+            onToggleFavorite={toggleFavorite}
+            onOpenAddMenu={openPlaylistPicker}
+            onOpenArtist={openArtistByName}
+            onQuickPlayFavorites={() => {
+              if (favoriteTracks.length > 0) playTrackList(favoriteTracks, 0);
+            }}
+            onQuickPlayDiscover={() => {
+              const picks = discoverData?.quick_picks || [];
+              if (picks.length > 0) playTrackList(picks, 0);
+            }}
+            onExploreDiscover={() => {
+              setQueueOpen(false);
+              setLyricsOpen(false);
+              setTab('discover');
+            }}
+          />
         </main>
       </div>
 
@@ -2367,7 +2477,7 @@ export default function App() {
           <button
             className={`queue-toggle-btn ${queueOpen ? 'active' : ''}`}
             onClick={() => setQueueOpen((v) => !v)}
-            title="播放队列"
+            title="播放队列 (Q)"
           >
             <ListOrdered size={16} />
             {playlist.length > 0 && <span className="mono">{playlist.length}</span>}
