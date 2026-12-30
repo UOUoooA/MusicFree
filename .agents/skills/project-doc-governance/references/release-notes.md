@@ -11,30 +11,6 @@
 - **兼容性**取值：`不兼容`（旧项目不迁移会静默失效或报错）/ `可能不兼容`（0.x 阶段次版本变化）/ `兼容`（旧项目不动也能用）。
 - 「项目需要做什么」只写动作，并指向 `upgrade.md` 的迁移动作；不重复正文。
 
-## 0.2.0（试点优化版：固定 PRD 分流、Rigour MCP 闭环与多栈双仓支持）
-
-**兼容性**：`可能不兼容`（`0.x` 阶段次版本规则按可能不兼容提示；**实际行为完全向后兼容 `0.1.0`**——内置 9 条 Rigour 规则措辞一字未改，所有新配置字段均为可选，旧项目不改配置亦可直接运行）。
-
-**新增**：
-
-- **固定需求索引与无 PRD 主动提示分流（F23）**：新增 `sdd.requirements_index` 与 `sdd.requirements_mode`（`auto` / `index` / `interactive`）。
-  - 配置 `requirements_index` 时，`check_docs.py` 自动校验索引存在性与「现行」状态（Q0a），并校验每份 `spec.md` 的「需求章节引用」对齐该索引或其登记的来源（Q0b），`check_stale.py` 自动计入必读预算与孤儿豁免；
-  - 未配置或无独立 PRD 时，流程强制提示用户自行判断选择（A 整理需求草稿 / B 直接澄清进 spec / C 补绑外部 PRD），不强行报错、不替用户假设。
-- **Rigour MCP 四步增量闭环**：新增 `references/rigour-mcp-workflow.md`，将 `rigour_brief` / `rigour_recall` / `rigour_context_scope`（读码前定最小范围）→ `rigour_check_pattern`（防重复造轮子）→ `rigour_review`（差量只审本次 diff，屏蔽存量历史 NOTE）→ `rigour_remember`（关闭前沉淀避坑记忆）接入主流程与起步模板，并补齐 C 层流程规则的 Git Hook 补位指引。
-- **上下文节流铁律与校验速查表**：`references/checks.md` 顶部新增 8 条机器校验硬契约速查，`SKILL.md` 明确「脚本只执行不读源码」（避免通读 `check_*.py` 消耗数万常驻上下文）；流程明确 Clarify 确认后与合入复验前两个 `/compact` 压缩建议节点。
-- **跨技术栈 Worktree 缓存复用与分层门禁**：新增可选 `gates.scoped_checks` 配置示例；`references/workspace-git.md` 补全 Rust（共享 `CARGO_TARGET_DIR`）、Java Maven/Gradle（`-pl <module> -am` 定向编测）、Vue/React（`pnpm --offline` + `vue-tsc`）加速策略与 `.gitattributes` 统一 LF 建议。
-- **Java + Vue 前后端分离双仓实战规范**：明确「一套需求规格说明书（SRS/PRD）管业务、各仓独立维护本仓 `spec.md`、横向仅通过 OpenAPI 契约锚定」；强化 `profiles/backend-service.md` 与 `profiles/web-frontend.md` 的 Java/Vue 专属 Rigour 红线示例与阈值调优（如 Java DTO/Entity 豁免、Vue SFC 行数放宽至 450～500 行与逻辑下沉）。
-- **L1 轻量快车道**：`references/sdd-levels.md` 细化 L1 小特性允许单文件 `spec.md` 内嵌简版方案与验证清单，降低小改动文档开销。
-
-**变更**：
-
-- 基于真实项目（MusicFree 桌面端「睡眠定时」特性）端到端试点验证完成 `check_worktree.py`、双轮提交验证与指纹追溯链路。
-- `assets/starter/AGENTS.template.md`、`assets/starter/sdd-workflow.template.md`、`assets/plan.template.md` 同步融入 Rigour MCP 闭环、唯一需求索引与 OpenAPI 契约锚点提示（内置 9 条 Rigour 规则保持逐字一致，无需重跑 `rigour rules`）。
-
-**项目需要做什么**：
-
-- 旧 `0.1.0` 项目无需修改现有 `AGENTS.md` 与 `rigour.yml`；运行 `check_migration.py` 查看 `0.2.0` 新增可选字段（`sdd.requirements_index`、`sdd.requirements_mode`、`gates.scoped_checks`），按需补充后将 `.agents/doc-governance.yml` 顶部更新为 `skill_version: 0.2.0` 即可，详见 `references/upgrade.md`。
-
 ## 0.1.0（起始版本，未稳定）
 
 **兼容性**：起始版本，无上一版可比较。`0.x` 阶段次版本变化按「可能不兼容」处理，见 `upgrade.md`。
@@ -51,12 +27,22 @@
 - 检查范围：所有检查脚本**不扫描 skill 自己的目录**（含 `SKILL.md` 的目录），不依赖项目配置；`check_env.py` 校验 skill 目录是其职责，不受影响。
 - 元信息检查只认文档开头元信息表的「项」列，标题与正文里随口提到的字样不算（避免漏报）。
 - **内置 Rigour 规则**（`assets/builtin-rules.yml`，9 条：A 字面匹配 G-01~G-04、B 按项目配置展开 G-05、C 流程类 G-07~G-10）：使用本 skill 的项目**必须**逐字写入规则源，`check_rigour_sync.py` 缺失或措辞不一致报错；`--self-check` 保证起步模板与唯一来源一致；项目 `ignore` 覆盖文档根时警告（用 glob 语义匹配，`**/docs/**` 会命中仓库根下的 `docs/`）。**措辞冻结**：改措辞属不兼容变更，须升版本并提示重新 `rigour rules`；新增规则只增编号。C 层**不能硬拦**，需 git hook 或 CI 配合。
-- **触发范围**：凡涉及项目文档的新增、修改、移动、删除、拆分、合并都经本 skill（`change-mechanism.md` 的「文档更新入口」）；纯文字修订（C0）也触发，但只走**轻量档**（位置与类型、元信息、占位符与冲突标记三项检查）；拿不准是不是 C0 就按完整档。不触发：没有任何文档要更新的纯代码修改、与本项目无关的文档、skill 自身文件。
+- **触发范围**：凡涉及项目文档的新增、修改、移动、删除、拆分、合并都经本 skill（`change-mechanism.md` 的「文档更新入口」）；纯文字修订（C0）也触发，但只走**轻量档**（位置与类型、元信息、占位符与冲突标记三项检查）；拿不准是不是 C0 就按完整档。**纯代码改动（修 BUG、文案、日志、重构）也触发，但只用来按 `dev-flow.md` 分档与控制测试/Rigour 频率，不新建文档、不动文档**；原先「纯代码修改不触发」会让修复流在修 BUG 时用不上，已放宽。不触发：与本项目无关的文档、skill 自身文件。
 - 已有变更记录迁移：`history-migration.md`、`check_history.py`（只读）。识别**修订表、变更日志章节、行内版本说明、日期小节**（现行文档里按日期堆叠的过程记录，≥2 个日期标题且单调）；条目**按句**拆开、**按去向分类**（待办/未决、决策、当前事实、版本节点、验证流水、修订说明、可删），`--draft` 生成归档说明草稿（待办置顶）；另检查正文「更新日期」与元信息表矛盾。顺序为**先落地待办、改写当前事实（用户确认）、写 ADR，再迁移其余到 git、用户确认、最后删除**，不自动删除；「决策」须有原因，只有变化的归「当前事实」。
 - 多人协作：`collaboration.md`（变更记录三层分工、归属、并行与冲突、评审）；文档**不设手工版本号**，元信息为「状态、更新日期、负责人」；`check_docs.py` 检查合并冲突标记与 spec 负责人；`check_worktree.py` 检查任务分支基于的 spec 是否落后、提交说明（默认关闭）。
+起步模板 `sdd-workflow.template.md` 第 4 节新增 4.1 分档、4.2 测试与门禁频率，`constitution-baseline.template.md` 的「测试范围」改为填写最快验证命令。
+`backend-service.md` 新增 **Spring 测试分层**（纯单元 → 切片 → `@SpringBootTest`；缺陷修复默认纯单元复现；同模块集成测试共用配置以复用上下文缓存，`@DirtiesContext` 慎用），Spring 上下文缓存规则已对照官方文档核实。
+- **上下文成本（同一次试点反馈）**：试点中模型为了弄清告警含义，通读了 3 个检查脚本的源码，约 3.4 万字符，且每一轮都要带着它。新增 **`checks-quickref.md`**（脚本速查：什么时候跑哪个、常见告警含义与处理，告警文案取自脚本实际输出），SKILL.md「检查功能」一节改为**日常不读脚本源码**、指向速查，并把原来逐个枚举脚本的长段压成一句。**速查与脚本文案的一致性靠人工维护，脚本改了文案须同步更新速查**，没有脚本检查这一点。
+- **SKILL.md 行数**：`check_env.py` 对预装 skill 的 SKILL.md 超过 100 行会警告。此前累积到 101 行，**本 skill 自己触发了自己的检查**；已合并「工作流（通用）」几条并压缩「检查功能」，现为 100 行，**没有余量**，后续新增规则一律放 `references/`，不再往 SKILL.md 加。另发现「参考」一行此前被截断（缺 `release-notes.md`、`config-guide.md` 等），已补全；**已逐一核对 31 个 reference 文件均被 SKILL.md 引用**。
+- **Rigour 接入方式（来自同一次试点的反馈，已对照 Rigour 官方文档核实）**：试点中 Rigour MCP 只用了启动期的 `rigour_brief`、`rigour_recall`，起把关作用的是命令行检查。`rigour-gates.md` 新增「接入方式」一节，**定位为 MCP 首选、CLI 次要、hooks/pre-push 强制兜底**：把 MCP 工具绑定到任务阶段（开始 `rigour_brief`/`rigour_recall`、读大文件前 `rigour_context_scope`、新建前 `rigour_check_pattern`、提交前 `rigour_review` 增量审查而非全仓扫描、关闭前可选 `rigour_remember`），并写明每项 MCP 不可用时的降级做法；说明官方「hooks 强制、MCP 帮 agent 通过」的区分，**只接 MCP 不装 hooks 等于全靠 agent 自觉**；说明 **worktree 下团队 hooks 依赖仓库里提交的 `.rigour/bin/rigour.mjs`，未提交则静默不生效**，以及 pre-push hook 在 `.git/hooks`、每个克隆需跑一次 `rigour setup`。**不新增内置规则**（G-11、G-12 不做：规则依赖项目已装 MCP，且会让已接入项目重新登记），项目想要可写进自己的规则源。`check_env.py` **无改动**，通过 `required_mcp`、`required_tools`、`manual_checks` 配置接入（已对照源码核实各项行为）。**试点评估中「只生效约 20%」等百分比与「可砍 30%~50%」等收益估算未采用**，没有实测依据。
 
 **已知局限（影响是否升到 1.0.0）**：
 
+- **「路径 → 验证命令」映射表由项目维护，脚本不读 `git diff`、不解析该表**，匹配由模型按宪法执行；表写得不全会漏测，默认走「没命中就询问」而不是「没命中就跳过」。跨语言契约依赖（如前端调用的 Tauri 命令）脚本识别不了，须在表里显式写出。
+- **构建缓存共享的实际收益未实测**：试点报告里的预期数字是推算，**没有写入 skill**。
+- **「测试位置」指向的测试是否真实存在，脚本无法检查**（不读源码、不解析测试框架）；「自动化=是时必须填测试位置」也只是文档规则，**没有脚本检查**。
+- **`gates.run_when_changed` 阈值目前只是配置项与规则文字，没有脚本读取它**：skill 的脚本是只读检查，不执行 Rigour，也不统计提交的文件数与行数；判断「变动大」由模型按配置执行。
+- profile 里的 Maven、Gradle、Vitest、Jest 等命令是常见写法，**未在真实项目中逐条验证**；`类名#方法名` 在旧版 surefire 下不生效，已在文中标注。
 - `check_worktree.py` 只用模拟的 git 输出验证过，**未在真实 git 下验证**。
 - 端到端流程只在虚拟项目里走通，**未在真实项目里完整使用**。
 - 触发描述（`description`）的实际触发效果未在真实对话中验证。

@@ -34,7 +34,18 @@ docs/
 
 ## 典型遗漏
 
-弱网与离线未写、权限拒绝路径未写、版本兼容矩阵缺失、更新失败无回退。
+弱网与离线未写、权限拒绝路径未写、版本兼容矩阵缺失、更新失败无回退。**跨平台团队（含 Windows）未用 `.gitattributes` 固定换行**，导致格式检查对存量文件整片误报；固定换行属于项目配置，由项目决定，skill 只提醒。
+
+## 最快验证命令
+
+移动端的**逻辑与状态**优先用 JS/Dart/Kotlin/Swift 的**单元测试**验证（不启动模拟器、不打包），**具体命令由项目在宪法「测试范围」里填写**，命令未填时不得猜：
+
+- uni-app / React Native：同 `web-frontend.md` 的 Vitest / Jest 单文件写法。
+- Flutter：`flutter test test/xx/foo_test.dart`（可加 `--plain-name "用例名"`）。
+- Android 原生：`gradlew :app:testDebugUnitTest --tests 类名.方法名 --offline`。
+- iOS 原生：`xcodebuild test -only-testing:目标/类/方法`。
+
+**真机、整包构建、基座安装、原生资源改动的验收属于必须真机做的部分**，不在「轻量快捷」范围内：改了原生资源（清单、网络安全配置、签名、权限）时，如实写出**未做真机验收**，不用单元测试结论代替。**默认不跑全量**，见 `dev-flow.md`。
 
 ## 上游差异（需求 / 架构 / 拆解）
 

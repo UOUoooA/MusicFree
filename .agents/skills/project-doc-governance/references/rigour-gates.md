@@ -63,3 +63,58 @@ skill 不能直接改项目的 `AGENTS.md` 与 `rigour.yml`（见边界）。「
 ### 关闭
 
 `gates.require_builtin_rules: false` 可关闭检查（不建议；关闭后项目失去这些约束）。
+
+## 接入方式：MCP 首选，CLI 次要，hooks 兜底
+
+Rigour 触达 agent 有三条路，**分工不同，不要混为一谈**：
+
+| 层 | 定位 | 做什么 |
+| --- | --- | --- |
+| **MCP** | **首选接入**。agent 主动调用 | 按下表把工具绑定到任务阶段 |
+| **CLI** | **次要**。MCP 不可用时的降级 | 与 MCP 等价的命令行形式（如 `rigour review --base <集成分支>` 对应 `rigour_review`） |
+| **hooks / pre-push** | **强制兜底**，不依赖 agent 是否调用 | 编辑后检查、agent 宣布完成前审查、push 前拦截 |
+
+**为什么 MCP 首选之外还要知道 hooks**：Rigour 官方的区分是「hooks 强制，MCP 帮 agent 通过」——hooks 在固定时刻无论 agent 是否请求都会跑，MCP 是 agent 自己调用的工具。**只接 MCP、不装 hooks，等于全靠 agent 自觉**，本 skill 的 C 层流程规则（G-07~G-10）因此仍然不能硬拦（见上文）。是否装 hooks 由项目决定，skill 只提醒。
+
+### MCP 工具与任务阶段的绑定
+
+把「可调用」写成明确动作。**下表是 skill 的建议，工具名与行为以项目安装的 Rigour 版本为准**（官方文档有更新时以官方为准，不要凭本表断言某工具一定存在）：
+
+| 阶段 | 优先用的 MCP 工具 | 作用 | MCP 不可用时 |
+| --- | --- | --- | --- |
+| 任务开始 | `rigour_brief`（可加 `rigour_recall`） | 取团队规则、已验证的经验、将要改动文件相关的约定 | 读规则源文件（如 `AGENTS.md`） |
+| 读大文件前 | `rigour_context_scope` | 先拿最小编辑范围与签名，再决定读哪些文件 | 用 `ripgrep` 定位后分段读 |
+| 新建函数、组件、类之前 | `rigour_check_pattern` | 先问是否已有可复用的 | 全仓库检索同名或同义实现 |
+| 提交前 | `rigour_review`，必要时 `rigour_check` + `rigour_get_fix_packet` | **只看本次改动引入的问题**，不吐全仓存量 | `rigour review --base <集成分支>` |
+| 任务关闭前 | `rigour_remember` | 沉淀本任务踩到的坑与约定，供后续会话复用 | 把有效结论回写文档（`closed-loop.md`），记忆库是可选项 |
+
+要点：
+
+- **提交前用增量审查**（`rigour_review`，或 CLI 的 `rigour review --base`），不要用全仓扫描（`rigour_check` 的 `scope: "repo"`、不带范围的全仓 CLI 检查）。全仓扫描会把历史存量一并吐进上下文，信噪比低。**全仓审计是单独的动作，由用户提出时才做。**
+- **这与 `dev-flow.md` §4 一致**：Rigour 只在任务完成、提交前跑一次，**这一次优先走增量审查**。
+- **`rigour_remember` 是可选的**：它写入的是 Rigour 自己的记忆库，**不替代把有效结论回写 spec/plan**。值得记的是跨任务的避坑经验，一两条即可，不要把过程流水写进去。
+- **MCP 工具默认只列出「核心」几个**，以节省每次会话的上下文；`context`、`telemetry`、`governance` 等组需在 Rigour 的 `RIGOUR_MCP_TOOLS` 里开启（这是官方的刻意取舍，不是缺陷）。**没列出的工具仍可按名字调用。**
+
+### worktree 下 Rigour 的失效风险
+
+本 skill 要求**一任务一 worktree**，这与 Rigour 有一个**与技术栈无关**的交集，所有用 worktree 的项目都会遇到：
+
+- **团队级 hooks 依赖仓库里提交的启动器**（`.rigour/bin/rigour.mjs`，由 `rigour setup --team` 写入并**随仓库提交**）。官方说明：**在没有它的检出上，hook 什么也不做**。若该目录被 `.gitignore` 忽略、没有提交，worktree 里 hooks 会**静默不生效**，没有任何报错。
+- **git 的 pre-push hook 在 `.git/hooks/`，克隆不会带上**，**每个克隆都要跑一次 `rigour setup`**。多个 worktree 共用同一个 `.git`，通常共享这份 hook；但新克隆没跑过就没有。
+- **怎么确认**：用 Rigour 自带的 `rigour doctor`（它会报告每一项是在工作、已配置、损坏还是缺失，并给出修复命令）。**skill 的脚本不启动子进程，无法替你跑 `rigour doctor`**，只能只读地检查「证据文件在不在」（见下）。
+
+### 脚本能检查什么、不能检查什么
+
+`check_env.py` 是**配置驱动**的，不内置任何 Rigour 细节。要让它检查 Rigour 的接入，在 `.agents/doc-governance.yml` 的 `preinstall` 里配置（**以下为示例，具体路径取决于项目用哪个 agent，skill 不替项目决定**）：
+
+| 想检查 | 配置 | 说明 |
+| --- | --- | --- |
+| MCP 已注册 | `required_mcp: [rigour]` | 查 `.mcp.json` 里是否有 `rigour`。**注意**：`rigour setup` 的个人安装把 MCP 注册在用户级配置而非仓库内，此时本项不会命中，团队安装（`rigour setup --team`）才写入仓库的 `.mcp.json` |
+| Rigour 已安装 | `required_tools: {rigour: ">=0.0.0"}` | 只查在不在 PATH 上 |
+| hooks 是否落地、`rigour doctor` 是否通过 | `manual_checks: ["运行 rigour doctor，确认 hooks 与 MCP 均为 working 或 set up"]` | 脚本读不到，输出「需人工确认」，**不判定通过或失败** |
+
+**不能检查的**：hooks 是否真的在触发、`.git/hooks/pre-push` 是否装好、MCP 工具是否被真正调用。这些只能靠 `rigour doctor` 与人工确认。**本 skill 没有脚本能证明 Rigour MCP 在某次任务里被用上了。**
+
+### 不写成内置规则的原因
+
+「提交前必须 `rigour review` 无发现」「新建 helper 前先 `rigour_check_pattern`」**没有做成内置规则（G-11、G-12）**，原因：规则依赖 MCP 已在项目里安装，而 skill 不能假设每个项目都装了；且新增内置规则会让已接入项目重新 `rigour rules` 登记。**项目想要时，可把这两句写进自己的规则源**（Rigour 官方也提供了一段 `## Rigour` 的 AGENTS.md 模板，措辞以官方为准）；**写进去之后措辞即被冻结**，同样遵循上文的措辞冻结规则。

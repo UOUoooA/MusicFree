@@ -1,49 +1,84 @@
-# profile：backend-service（Java / Rust / Go / Node 等服务端）
+# profile：backend-service
 
-## 推荐文档目录（每个服务仓或模块）
+## 推荐文档目录（每个模块）
 
 ```
 <模块>/docs/
-├── specs/<特性>/        spec.md plan.md cases.md tasks.md
+├── specs/<特性>/        spec.md plan.md tasks.md
 ├── architecture/        设计，不含需求
-├── standards/           命名、分层、实体规则、requirements-index.md
+├── standards/           命名、分层、实体规则
 ├── reference/           字典、路由索引、实体关系、权限说明
 ├── integration/         外部系统契约，只留现行版本
-└── contract/            OpenAPI 契约规范、错误码、对账脚本
+└── contract/            契约规范、错误码、对账脚本
 ```
 
 ## plan 必备章节
 
 `架构`、`数据模型`、`接口`、`权限`、`事务`、`失败处理`、`幂等`
 
-## 与前端分离双仓协同（一源独立 Spec + 契约锚点）
-
-- **上游同源**：后端仓与前端仓的 `requirements-index.md` 指向同一份需求规格说明书（SRS/PRD）的对应章节。
-- **独立 Spec**：后端仓 `spec.md` 只描述本服务边界内的领域规则、数据一致性、权限隔离、幂等/并发与异常错误码，不与前端页面交互耦合。
-- **横向契约锚点**：Plan 阶段优先产出/更新 **OpenAPI 3.0 契约**（或统一 DTO/错误码定义），作为前端生成 TS 类型与 Mock 并行开发的唯一横向依据；接口变动时先更新契约再通知前端传导。
-
 ## 验收标准写法
 
 - 接口：路径、方法、入参约束、成功与失败返回、权限要求，各自可验证。
-- 数据：约束、索引、迁移是否可回滚（双驱动或 Flyway/Liquibase 不可改历史脚本）。
+- 数据：约束、索引、迁移是否可回滚。
 - 非功能：给出可测量指标（耗时、并发、数据量），不写「性能良好」。
 
-## 规则示例与 Rigour 调优（以 Java Spring Boot / Rust 为例）
+## 规则示例（写进规则源文件）
 
-- **通用后端红线**：接口契约来自代码注解或 OpenAPI 文件，不手写冗长字段表；严禁在 Controller/Route 层直写 SQL 或注入 Mapper/Repository；严禁 `SELECT *`。
-- **Java 专属红线示例**：
-  - 禁止 Controller 直接返回或接收数据库 `Entity`/`DO`（必须经 `VO`/`DTO` 转换防字段泄漏）；
-  - 禁止 `System.out.println`、`e.printStackTrace()`、`@SuppressWarnings("all")`；
-  - 禁止修改已上线的 Flyway/Liquibase 历史迁移脚本。
-- **Java Rigour 阈值调优**：对 `**/entity/**`、`**/dto/**`、`**/vo/**`、`**/generated/**` 放宽行数与方法数限制避免 POJO 误报，把严格复杂度与分层规则集中在 `controller/`、`service/`、`manager/`。
-- **构建加速**：Java 多模块仓在 worktree 内用 `mvn test -pl <module> -am -Dtest=*AffectedTest` 定向快检；Rust 配置共享 `CARGO_TARGET_DIR`。
+- 接口契约只来自代码注解与运行时文档，不手写字段表。
+- 禁止跨模块修改，需要时走跨模块工单。
+- 数据库访问只读账号接入 AI 工具。
 
 ## 典型遗漏
 
-迁移脚本无回滚、错误码未登记、定时任务未写幂等、权限点未列出、未向前端同步 OpenAPI 契约变化。
+迁移脚本无回滚、错误码未登记、定时任务未写幂等、权限点未列出。
+
+## 最快验证命令（Java / JUnit）
+
+**目的：只跑相关测试，不为跑测试付出大量编译时间。** 下列是常见写法，**具体命令由项目在宪法的「测试范围」里填写**，本 skill 不替项目决定；命令未填时不得猜。
+
+| 层 | Maven | Gradle |
+| --- | --- | --- |
+| 单个测试方法 | `mvn -q -o -pl <模块> -Dtest=类名#方法名 -Dsurefire.failIfNoSpecifiedTests=false test` | `gradle :<模块>:test --tests 类名.方法名 --offline` |
+| 单个测试类 | `mvn -q -o -pl <模块> -Dtest=类名 -Dsurefire.failIfNoSpecifiedTests=false test` | `gradle :<模块>:test --tests 类名 --offline` |
+| 模块内相关测试类 | `mvn -q -o -pl <模块> -Dtest=类A,类B test` | `gradle :<模块>:test --tests 包.* --offline` |
+| 需要依赖模块的最新代码 | 加 `-am`（连同所依赖的模块一起构建）。**此时依赖模块也会按 `-Dtest` 过滤，没有匹配测试的模块会报错，必须同时带 `-Dsurefire.failIfNoSpecifiedTests=false`**；旧版 surefire 用 `-DfailIfNoTests=false` | Gradle 默认按依赖增量构建 |
+
+通用要点：
+
+- **不加 `clean`**，复用 `target/`（或 `build/`）里的增量产物。
+- **`-pl <模块>`** 只构建被改模块；**不要**在仓库根目录无参数执行 `mvn test`。
+- **`-o` / `--offline`**：依赖都已在本地时可跳过远程检查；**依赖没下载全会直接失败**，失败时去掉 `-o` 重试，不要反复排查。表中示例带了 `-o`，首次在某台机器上跑建议先不带。
+- 单个测试方法的 `类名#方法名` 写法在 JUnit 4 与 JUnit 5 下都可用，但**需要较新的 surefire 版本**（旧版本只认类名）；不生效时先看项目 surefire 版本，不要猜。
+- **纯单元测试优先**（不启动 Spring 容器、不连数据库）；`@SpringBootTest` 启动慢，只在确需集成时用，并单独指定该类。
+- 不要用 `mvn verify`、`package`、`install` 来跑测试；它们会带上打包与其他插件。
+- 多模块下改了公共模块的**接口**，才需要对依赖它的模块跑 L3；只改内部实现不需要。
+
+**默认不跑全量**（`mvn test` 无过滤、`gradle test` 无过滤）。仅当用户明确说「跑全量」时执行，见 `dev-flow.md`。
+
+### Spring 测试：别为了一个小逻辑启动整个容器
+
+Spring 测试慢的主因是**启动应用上下文**，不是测试逻辑本身。按「能不启动就不启动」分层，**够用即停**：
+
+| 层 | 写法 | 启动开销 | 适用 |
+| --- | --- | --- | --- |
+| **纯单元测试** | 不加载 Spring，直接 `new` 被测类，依赖用 Mockito 打桩 | 毫秒到秒 | 业务规则、计算、校验、边界值、工具类。**缺陷修复默认先用这一层复现** |
+| **切片测试** | `@WebMvcTest`（只加载 Web 层）、`@DataJpaTest`（只加载持久层）、`@JsonTest` | 数秒 | 只关心某一层的映射、序列化、查询 |
+| **完整容器** | `@SpringBootTest` | 十几秒到数分钟（取决于项目） | 确需跨层集成、真实装配关系时；**单独指定该类，不与其他测试混跑** |
+
+**规则**：
+
+1. **缺陷修复默认写纯单元测试复现**；只有缺陷本身依赖容器行为（装配、事务、AOP、配置绑定）时，才升到切片或完整容器。
+2. **改了业务逻辑却只有 `@SpringBootTest` 能测**，说明被测代码与容器耦合过紧——这是可维护性问题，可在评审时指出，但**不在修 BUG 的任务里顺手重构**。
+3. **同一模块的集成测试共用一份配置**：Spring 会按「配置类、激活的 profile、测试属性、Bean 覆盖」合并出的配置缓存应用上下文，**配置相同才复用**（Spring 官方文档、常见实践均如此说明）。因此 `@MockBean` 这类 Bean 覆盖、`@TestPropertySource`、`@ActiveProfiles` 在不同测试类之间不一致，都会导致重新加载容器；`@SpyBean` 同属 Bean 覆盖，按同一机制处理（未单独查证原文）。同模块里每个测试类各写一套不同的注解组合，会让容器启动次数成倍增加。建议抽一个共用的测试基类，需要 mock 的放在基类里统一声明。
+4. **`@DirtiesContext` 慎用**：它会销毁已缓存的容器，后续测试要重新启动。能用测试数据清理解决的，不用它。
+5. **跑集成测试时只指定那一个类**（见上表命令），不要连带同模块其他集成测试。
+
+**不承诺具体耗时**：容器启动时间取决于 Bean 数量、是否连真实中间件、机器性能，没有通用数字。需要判断是否值得优化时，**让用户在本项目里实测一次**（如看测试日志里的 `Started ... in N seconds`），再决定。
+
+**未在真实项目中逐条验证**：`@WebMvcTest`、`@DataJpaTest` 的可用性取决于项目的 Spring Boot 版本与依赖，写入测试前先确认项目已引入对应的 starter。
 
 ## 上游差异（需求 / 架构 / 拆解）
 
-- **需求依据**：SRS/PRD、接口清单、对接方文档。外部系统契约放 `integration/`，只留现行版本。
+- **需求依据**：PRD、接口清单、对接方文档。外部系统契约放 `integration/`，只留现行版本。
 - **架构必备追加**：数据归属与表划分、事务边界、对外接口清单、定时任务与异步、缓存与幂等、权限模型。
-- **拆解提示**：共用底座（权限、字典、文件、流程引擎）单独成特性并排在前面；每个特性验收标准覆盖接口、数据、权限三类。
+- **拆解提示**：共用的底座（权限、字典、文件、流程引擎）单独成特性并排在前面；每个特性的验收标准要覆盖接口、数据、权限三类。
